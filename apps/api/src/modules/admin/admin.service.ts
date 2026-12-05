@@ -1,0 +1,302 @@
+import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import { env } from '../../config/env.js';
+import { getPool, withTransaction } from '../../db/pool.js';
+import { AppError } from '../../lib/errors.js';
+import { addClinicDays, clinicLocalToUtc, toMysqlUtc, toUtcDate, utcToClinicDate, utcToClinicTime } from '../../lib/time.js';
+import { generateOpaqueToken, hashInvitationToken } from '../auth/auth.service.js';
+import type { AppointmentStatus } from '../appointments/appointments.service.js';
+import { triggerServerlessEmailDrain } from '../../workers/emailWorker.js';
+
+export async function inviteDoctor(input: {
+  adminUserId: number;
+  email: string;
+  fullName: string;
+  specialtyId: number;
+  qualification: string;
+  consultationRoom: string;
+}) {
+  const email = input.email.trim().toLowerCase();
+  const rawToken = generateOpaqueToken();
+  const tokenHash = hashInvitationToken(rawToken);
+  const expiresAt = new Date(Date.now() + 72 * 60 * 60 * 1000);
+  const inviteUrl = `${env.APP_ORIGIN}/accept-invite?token=${encodeURIComponent(rawToken)}`;
+
+  const invitation = await withTransaction(async (conn) => {
+    const [existingUser] = await conn.query<RowDataPacket[]>(
+      'SELECT id FROM users WHERE email = ? LIMIT 1',
+      [email],
+    );
+    if (existingUser.length > 0) {
+      throw new AppError(409, 'EMAIL_EXISTS', 'A user with this email already exists');
+    }
+
+    const [specRows] = await conn.query<RowDataPacket[]>(
+      'SELECT id, name FROM specialties WHERE id = ? LIMIT 1',
+      [input.specialtyId],
+    );
+    const specialty = specRows[0];
+    if (!specialty) {
+      throw new AppError(404, 'SPECIALTY_NOT_FOUND', 'Specialty not found');
+    }
+
+    // Revoke any previous pending invitations for the same email
+    await conn.query(
+      'UPDATE doctor_invitations SET revoked_at = NOW(3) WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL',
+      [email],
+    );
+
+    const [insertRes] = await conn.query<ResultSetHeader>(
+      `INSERT INTO doctor_invitations (
+         email, full_name, specialty_id, qualification, consultation_room,
+         token_hash, invited_by_user_id, expires_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        email,
+        input.fullName.trim(),
+        input.specialtyId,
+        input.qualification.trim(),
+        input.consultationRoom.trim(),
+        tokenHash,
+        input.adminUserId,
+        toMysqlUtc(expiresAt),
+      ],
+    );
+
+    await conn.query(
+      `INSERT INTO email_outbox (template, recipient_email, subject, payload_json, max_attempts)
+       VALUES ('DOCTOR_INVITATION', ?, ?, ?, ?)`,
+      [
+        email,
+        `Invitation to join ${env.CLINIC_NAME} on MediBook`,
+        JSON.stringify({
+          clinicName: env.CLINIC_NAME,
+          fullName: input.fullName.trim(),
+          specialtyName: specialty.name,
+          inviteUrl,
+          expiresAtUtc: expiresAt.toISOString(),
+        }),
+        env.EMAIL_WORKER_MAX_ATTEMPTS,
+      ],
+    );
+
+    return {
+      invitationId: Number(insertRes.insertId),
+      email,
+      fullName: input.fullName.trim(),
+      specialtyName: String(specialty.name),
+      expiresAtUtc: expiresAt.toISOString(),
+    };
+  });
+
+  triggerServerlessEmailDrain();
+  return invitation;
+}
+
+interface AdminInvitationRow extends RowDataPacket {
+  id: number;
+  email: string;
+  full_name: string;
+  specialty_name: string;
+  qualification: string;
+  consultation_room: string;
+  expires_at: Date | string;
+  accepted_at: Date | string | null;
+  revoked_at: Date | string | null;
+  created_at: Date | string;
+}
+
+export async function listDoctorInvitations() {
+  const pool = getPool();
+  const [rows] = await pool.query<AdminInvitationRow[]>(
+    `SELECT di.id, di.email, di.full_name, s.name AS specialty_name,
+            di.qualification, di.consultation_room,
+            di.expires_at, di.accepted_at, di.revoked_at, di.created_at
+     FROM doctor_invitations di
+     JOIN specialties s ON s.id = di.specialty_id
+     ORDER BY di.created_at DESC
+     LIMIT 50`,
+  );
+
+  return rows.map((r) => ({
+    id: Number(r.id),
+    email: r.email,
+    fullName: r.full_name,
+    specialtyName: r.specialty_name,
+    qualification: r.qualification,
+    consultationRoom: r.consultation_room,
+    expiresAtUtc: toUtcDate(r.expires_at).toISOString(),
+    acceptedAtUtc: r.accepted_at ? toUtcDate(r.accepted_at).toISOString() : null,
+    revokedAtUtc: r.revoked_at ? toUtcDate(r.revoked_at).toISOString() : null,
+    createdAtUtc: toUtcDate(r.created_at).toISOString(),
+  }));
+}
+
+export async function updateDoctorProfile(
+  doctorId: number,
+  input: {
+    specialtyId?: number;
+    qualification?: string;
+    consultationRoom?: string;
+    bio?: string | null;
+    isBookable?: boolean;
+  },
+) {
+  return withTransaction(async (conn) => {
+    // Serialize with booking/schedule changes
+    const [docRows] = await conn.query<RowDataPacket[]>(
+      'SELECT id FROM doctor_profiles WHERE id = ? LIMIT 1 FOR UPDATE',
+      [doctorId],
+    );
+    if (docRows.length === 0) {
+      throw new AppError(404, 'DOCTOR_NOT_FOUND', 'Doctor profile not found');
+    }
+
+    const updates: string[] = [];
+    const params: unknown[] = [];
+
+    if (input.specialtyId !== undefined) {
+      const [specRows] = await conn.query<RowDataPacket[]>(
+        'SELECT id FROM specialties WHERE id = ? LIMIT 1',
+        [input.specialtyId],
+      );
+      if (specRows.length === 0) {
+        throw new AppError(404, 'SPECIALTY_NOT_FOUND', 'Specialty not found');
+      }
+      updates.push('specialty_id = ?');
+      params.push(input.specialtyId);
+    }
+    if (input.qualification !== undefined) {
+      updates.push('qualification = ?');
+      params.push(input.qualification.trim());
+    }
+    if (input.consultationRoom !== undefined) {
+      updates.push('consultation_room = ?');
+      params.push(input.consultationRoom.trim());
+    }
+    if (input.bio !== undefined) {
+      updates.push('bio = ?');
+      params.push(input.bio?.trim() || null);
+    }
+    if (input.isBookable !== undefined) {
+      updates.push('is_bookable = ?');
+      params.push(input.isBookable ? 1 : 0);
+    }
+
+    if (updates.length > 0) {
+      params.push(doctorId);
+      await conn.query(
+        `UPDATE doctor_profiles SET ${updates.join(', ')} WHERE id = ?`,
+        params,
+      );
+    }
+
+    const [updatedRows] = await conn.query<RowDataPacket[]>(
+      `SELECT dp.id, dp.specialty_id, s.name AS specialty_name, dp.qualification,
+              dp.consultation_room, dp.bio, dp.is_bookable, u.full_name
+       FROM doctor_profiles dp
+       JOIN users u ON u.id = dp.user_id
+       JOIN specialties s ON s.id = dp.specialty_id
+       WHERE dp.id = ?
+       LIMIT 1`,
+      [doctorId],
+    );
+    const d = updatedRows[0]!;
+    return {
+      id: Number(d.id),
+      fullName: String(d.full_name),
+      specialtyId: Number(d.specialty_id),
+      specialtyName: String(d.specialty_name),
+      qualification: String(d.qualification),
+      consultationRoom: String(d.consultation_room),
+      bio: d.bio ? String(d.bio) : null,
+      isBookable: Boolean(d.is_bookable),
+    };
+  });
+}
+
+interface AdminApptRow extends RowDataPacket {
+  id: number;
+  patient_id: number;
+  patient_name: string;
+  patient_phone: string | null;
+  doctor_id: number;
+  doctor_name: string;
+  specialty_name: string;
+  consultation_room: string;
+  slot_id: number;
+  starts_at_utc: Date | string;
+  ends_at_utc: Date | string;
+  status: AppointmentStatus;
+  reason: string;
+  cancellation_reason: string | null;
+}
+
+export async function listClinicAppointments(filters: {
+  date?: string;
+  doctorId?: number;
+  status?: AppointmentStatus;
+}) {
+  const pool = getPool();
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters.date) {
+    const startUtc = clinicLocalToUtc(filters.date, '00:00:00');
+    const endUtc = clinicLocalToUtc(addClinicDays(filters.date, 1), '00:00:00');
+    conditions.push('a.starts_at_utc >= ? AND a.starts_at_utc < ?');
+    params.push(toMysqlUtc(startUtc), toMysqlUtc(endUtc));
+  }
+
+  if (filters.doctorId) {
+    conditions.push('a.doctor_id = ?');
+    params.push(filters.doctorId);
+  }
+
+  if (filters.status) {
+    conditions.push('a.status = ?');
+    params.push(filters.status);
+  }
+
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const [rows] = await pool.query<AdminApptRow[]>(
+    `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.phone AS patient_phone,
+            a.doctor_id, du.full_name AS doctor_name, s.name AS specialty_name,
+            dp.consultation_room, a.slot_id, a.starts_at_utc, a.ends_at_utc,
+            a.status, a.reason, a.cancellation_reason
+     FROM appointments a
+     JOIN users pu ON pu.id = a.patient_id
+     JOIN doctor_profiles dp ON dp.id = a.doctor_id
+     JOIN users du ON du.id = dp.user_id
+     JOIN specialties s ON s.id = dp.specialty_id
+     ${whereClause}
+     ORDER BY a.starts_at_utc DESC
+     LIMIT 200`,
+    params,
+  );
+
+  return rows.map((r) => {
+    const startsAt = toUtcDate(r.starts_at_utc);
+    const endsAt = toUtcDate(r.ends_at_utc);
+    return {
+      id: Number(r.id),
+      patientId: Number(r.patient_id),
+      patientName: r.patient_name,
+      patientPhone: r.patient_phone,
+      doctorId: Number(r.doctor_id),
+      doctorName: r.doctor_name,
+      specialtyName: r.specialty_name,
+      consultationRoom: r.consultation_room,
+      slotId: Number(r.slot_id),
+      startsAtUtc: startsAt.toISOString(),
+      endsAtUtc: endsAt.toISOString(),
+      localDate: utcToClinicDate(startsAt),
+      localStartTime: utcToClinicTime(startsAt),
+      localEndTime: utcToClinicTime(endsAt),
+      status: r.status,
+      reason: r.reason,
+      cancellationReason: r.cancellation_reason,
+    };
+  });
+}

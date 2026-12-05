@@ -1,0 +1,89 @@
+{
+  "specialties": [
+    { "name": "General Medicine", "slug": "general-medicine" },
+    { "name": "Cardiology", "slug": "cardiology" },
+    { "name": "Dermatology", "slug": "dermatology" },
+    { "name": "Pediatrics", "slug": "pediatrics" },
+    { "name": "Orthopedics", "slug": "orthopedics" }
+  ],
+  "admin": {
+    "email": "admin@medibook.local",
+    "password": "AdminPassword123!",
+    "fullName": "Kavita Nair",
+    "phone": "+91 98200 10001"
+  },
+  "patients": [],
+  "doctors": [
+    {
+      "email": "dr.mehta@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Rohan Mehta",
+      "phone": "+91 98200 30001",
+      "specialtySlug": "general-medicine",
+      "qualification": "MBBS, MD (Internal Medicine)",
+      "consultationRoom": "Room 101",
+      "bio": "Primary care physician focused on preventive health, diabetes, and acute care.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 1, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 1, "startLocalTime": "15:00:00", "endLocalTime": "18:00:00" },
+        { "dayOfWeek": 2, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 3, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 4, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 5, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 6, "startLocalTime": "09:30:00", "endLocalTime": "12:30:00" }
+      ]
+    },
+    {
+      "email": "dr.iyer@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Ananya Iyer",
+      "phone": "+91 98200 30002",
+      "specialtySlug": "cardiology",
+      "qualification": "MBBS, MD, DM (Cardiology)",
+      "consultationRoom": "Room 204",
+      "bio": "Non-invasive cardiologist specializing in hypertension and preventive cardiology.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 1, "startLocalTime": "10:00:00", "endLocalTime": "14:00:00" },
+        { "dayOfWeek": 2, "startLocalTime": "10:00:00", "endLocalTime": "14:00:00" },
+        { "dayOfWeek": 4, "startLocalTime": "10:00:00", "endLocalTime": "14:00:00" },
+        { "dayOfWeek": 5, "startLocalTime": "10:00:00", "endLocalTime": "14:00:00" }
+      ]
+    },
+    {
+      "email": "dr.kapoor@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Vikram Kapoor",
+      "phone": "+91 98200 30003",
+      "specialtySlug": "dermatology",
+      "qualification": "MBBS, DDVL (Dermatology)",
+      "consultationRoom": "Room 105",
+      "bio": "Clinical dermatologist treating eczema, acne, and skin allergies.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 1, "startLocalTime": "14:00:00", "endLocalTime": "18:00:00" },
+        { "dayOfWeek": 3, "startLocalTime": "14:00:00", "endLocalTime": "18:00:00" },
+        { "dayOfWeek": 5, "startLocalTime": "14:00:00", "endLocalTime": "18:00:00" },
+        { "dayOfWeek": 6, "startLocalTime": "10:00:00", "endLocalTime": "13:00:00" }
+      ]
+    },
+    {
+      "email": "dr.desai@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Meera Desai",
+      "phone": "+91 98200 30004",
+      "specialtySlug": "pediatrics",
+      "qualification": "MBBS, DCH, DNB (Pediatrics)",
+      "consultationRoom": "Room 102",
+      "bio": "Pediatrician focused on child wellness, immunizations, and developmental care.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 2, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 3, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 4, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
+        { "dayOfWeek": 6, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+services:
+  mysql:
+    image: mysql:8.4.4
+    container_name: medibook-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: medibook_root_password
+      MYSQL_DATABASE: medibook
+      MYSQL_USER: medibook
+      MYSQL_PASSWORD: medibook_password
+    ports:
+      - "3306:3306"
+    command: --default-time-zone=+00:00 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    container_name: medibook-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  mysql_data:

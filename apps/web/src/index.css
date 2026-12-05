@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #F7F8FA;
+    color: #17212B;
+    background-image:
+      radial-gradient(circle at 12% 8%, rgba(15, 118, 110, 0.045) 0, transparent 36%),
+      radial-gradient(circle at 88% 18%, rgba(23, 33, 43, 0.03) 0, transparent 32%);
+  }
+
+  button:not(:disabled),
+  a[href],
+  select,
+  input,
+  textarea {
+    transition:
+      transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 140ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 120ms ease,
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  :focus-visible {
+    outline: 2px solid #0F766E;
+    outline-offset: 2px;
+  }
+}
+
+/* 3D Clinic Surface & Tactile Depth Utilities */
+.scene-3d {
+  perspective: 1100px;
+}
+
+.surface-3d {
+  background-color: #FFFFFF;
+  border: 1px solid #DCE3EB;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 4px rgba(23, 33, 43, 0.04),
+    0 10px 24px -8px rgba(23, 33, 43, 0.09),
+    0 4px 0 -1px #E8EEF3;
+}
+
+.surface-3d-elevated {
+  background-color: #FFFFFF;
+  border: 1px solid #D5DEE7;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 4px 8px rgba(23, 33, 43, 0.05),
+    0 18px 36px -12px rgba(15, 118, 110, 0.14),
+    0 6px 0 -1px #E1EAEF;
+}
+
+.surface-3d-row {
+  background-color: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 2px 6px -2px rgba(23, 33, 43, 0.06),
+    0 3px 0 -1px #EAF0F4;
+}
+
+.surface-3d-row:hover {
+  transform: translateY(-2px);
+  border-color: #CBD5E1;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 10px 22px -8px rgba(15, 118, 110, 0.15),
+    0 5px 0 -1px #DCE6EC;
+}
+
+.btn-3d-primary {
+  background-color: #0F766E;
+  color: #FFFFFF;
+  border: 1px solid #0C5F58;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 3px 0 #094E48,
+    0 6px 14px -4px rgba(15, 118, 110, 0.35);
+}
+
+.btn-3d-primary:hover:not(:disabled) {
+  background-color: #0D6861;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 4px 0 #094E48,
+    0 10px 18px -4px rgba(15, 118, 110, 0.38);
+}
+
+.btn-3d-primary:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 0 #094E48,
+    0 2px 6px -2px rgba(15, 118, 110, 0.28);
+}
+
+.btn-3d-secondary {
+  background-color: #FFFFFF;
+  color: #17212B;
+  border: 1px solid #CBD5E1;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 0 #DCE3EB,
+    0 4px 10px -4px rgba(23, 33, 43, 0.08);
+}
+
+.btn-3d-secondary:hover:not(:disabled) {
+  background-color: #F7F8FA;
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 3px 0 #CBD5E1,
+    0 6px 14px -4px rgba(23, 33, 43, 0.1);
+}
+
+.btn-3d-secondary:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 #CBD5E1;
+}
+
+.badge-3d {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 1px 2px rgba(23, 33, 43, 0.06);
+}
+
+.iso-stage {
+  perspective: 900px;
+}
+
+.iso-plane {
+  transform-style: preserve-3d;
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .surface-3d-row:hover,
+  .btn-3d-primary:hover:not(:disabled),
+  .btn-3d-secondary:hover:not(:disabled) {
+    transform: none;
+  }
+  .iso-plane {
+    transition: none;
+  }
+}

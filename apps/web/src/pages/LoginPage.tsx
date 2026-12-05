@@ -1,0 +1,102 @@
+import React, { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { ApiError } from '../lib/api';
+
+export function LoginPage() {
+  const { login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const from = (location.state as { from?: string } | null)?.from;
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const user = await login(email, password);
+      if (from) {
+        navigate(from, { replace: true });
+        return;
+      }
+      if (user.role === 'ADMIN') navigate('/admin', { replace: true });
+      else if (user.role === 'DOCTOR') navigate('/doctor', { replace: true });
+      else navigate('/patient', { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Unable to sign in');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-md mx-auto mt-8 surface-3d-elevated rounded-xl p-6">
+      <h1 className="text-xl font-semibold text-[#17212B]">Sign in to MediBook</h1>
+      <p className="mt-1 text-sm text-[#52606D]">
+        Access your appointments, schedule, or clinic dashboard.
+      </p>
+
+      {error && (
+        <div
+          role="alert"
+          className="mt-4 p-3 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#991B1B]"
+        >
+          {error}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <div>
+          <label htmlFor="login-email" className="block text-sm font-medium text-[#17212B]">
+            Email
+          </label>
+          <input
+            id="login-email"
+            type="email"
+            required
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="mt-1 w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-md"
+            placeholder="you@example.com"
+          />
+        </div>
+
+        <div>
+          <label htmlFor="login-password" className="block text-sm font-medium text-[#17212B]">
+            Password
+          </label>
+          <input
+            id="login-password"
+            type="password"
+            required
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="mt-1 w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-md"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full py-2 px-4 text-sm font-medium btn-3d-primary disabled:opacity-60 rounded-md cursor-pointer"
+        >
+          {submitting ? 'Signing in...' : 'Sign in'}
+        </button>
+      </form>
+
+      <p className="mt-5 text-sm text-[#52606D] text-center">
+        New patient?{' '}
+        <Link to="/register" className="font-medium text-[#0F766E] hover:underline">
+          Create an account
+        </Link>
+      </p>
+    </div>
+  );
+}
