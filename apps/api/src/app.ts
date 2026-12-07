@@ -2,7 +2,6 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
 import helmet from 'helmet';
-import type { RowDataPacket } from 'mysql2/promise';
 import { REQUIRED_SCHEMA_VERSION } from './db/migrate.js';
 import { getPool } from './db/pool.js';
 import { AppError } from './lib/errors.js';
@@ -73,8 +72,8 @@ export function createApp() {
     try {
       const pool = getPool();
       await pool.query('SELECT 1');
-      const [rows] = await pool.query<RowDataPacket[]>(
-        'SELECT version FROM schema_migrations WHERE version = ? LIMIT 1',
+      const { rows } = await pool.query<{ version: string }>(
+        'SELECT version FROM schema_migrations WHERE version = $1 LIMIT 1',
         [REQUIRED_SCHEMA_VERSION],
       );
       if (rows.length === 0) {

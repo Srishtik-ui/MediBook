@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import argon2 from 'argon2';
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { env } from '../../config/env.js';
 import { getPool, withTransaction } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
@@ -51,15 +50,15 @@ function getRefreshExpiresAt(): Date {
   return new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 }
 
-interface UserRow extends RowDataPacket {
-  id: number;
+interface UserRow {
+  id: number | string;
   email: string;
   password_hash: string;
   role: UserRole;
   full_name: string;
   phone: string | null;
   is_active: number;
-  doctor_id: number | null;
+  doctor_id: number | string | null;
 }
 
 function mapUserRow(row: UserRow): PublicUser {
@@ -85,28 +84,30 @@ export async function registerPatient(input: {
   const refreshHash = hashRefreshToken(rawRefresh);
   const refreshExpires = getRefreshExpiresAt();
 
-  return withTransaction(async (conn) => {
-    const [existing] = await conn.query<RowDataPacket[]>(
-      'SELECT id FROM users WHERE email = ? LIMIT 1',
+  return withTransaction(async (client) => {
+    const { rows: existing } = await client.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
       [email],
     );
     if (existing.length > 0) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
     }
 
-    const [insertRes] = await conn.query<ResultSetHeader>(
+    const { rows: userRows } = await client.query<{ id: string }>(
       `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
-       VALUES (?, ?, 'PATIENT', ?, ?, 1)`,
+       VALUES ($1, $2, 'PATIENT', $3, $4, 1)
+       RETURNING id`,
       [email, passwordHash, input.fullName.trim(), input.phone?.trim() || null],
     );
 
-    const userId = Number(insertRes.insertId);
-    const [sessionRes] = await conn.query<ResultSetHeader>(
+    const userId = Number(userRows[0]!.id);
+    const { rows: sessionRows } = await client.query<{ id: string }>(
       `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
-       VALUES (?, ?, ?)`,
+       VALUES ($1, $2, $3)
+       RETURNING id`,
       [userId, refreshHash, toMysqlUtc(refreshExpires)],
     );
-    const sessionId = Number(sessionRes.insertId);
+    const sessionId = Number(sessionRows[0]!.id);
 
     const user: PublicUser = {
       id: userId,
@@ -133,12 +134,12 @@ export async function loginUser(input: {
   const email = input.email.trim().toLowerCase();
   const pool = getPool();
 
-  const [rows] = await pool.query<UserRow[]>(
+  const { rows } = await pool.query<UserRow>(
     `SELECT u.id, u.email, u.password_hash, u.role, u.full_name, u.phone, u.is_active,
             dp.id AS doctor_id
      FROM users u
      LEFT JOIN doctor_profiles dp ON dp.user_id = u.id
-     WHERE u.email = ?
+     WHERE u.email = $1
      LIMIT 1`,
     [email],
   );
@@ -155,12 +156,13 @@ export async function loginUser(input: {
   const refreshHash = hashRefreshToken(rawRefresh);
   const refreshExpires = getRefreshExpiresAt();
 
-  const [sessionRes] = await pool.query<ResultSetHeader>(
+  const { rows: sessionRows } = await pool.query<{ id: string }>(
     `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
-     VALUES (?, ?, ?)`,
+     VALUES ($1, $2, $3)
+     RETURNING id`,
     [user.id, refreshHash, toMysqlUtc(refreshExpires)],
   );
-  const sessionId = Number(sessionRes.insertId);
+  const sessionId = Number(sessionRows[0]!.id);
 
   if (user.role === 'ADMIN') {
     logger.info('Admin login succeeded', { userId: user.id, sessionId });
@@ -176,9 +178,9 @@ export async function loginUser(input: {
   return { accessToken, refreshToken: rawRefresh, user };
 }
 
-interface RefreshRow extends RowDataPacket {
-  id: number;
-  user_id: number;
+interface RefreshRow {
+  id: number | string;
+  user_id: number | string;
   expires_at: Date | string;
   revoked_at: Date | string | null;
 }
@@ -186,11 +188,11 @@ interface RefreshRow extends RowDataPacket {
 export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthResult> {
   const tokenHash = hashRefreshToken(rawRefreshToken);
 
-  const outcome = await withTransaction(async (conn) => {
-    const [rows] = await conn.query<RefreshRow[]>(
+  const outcome = await withTransaction(async (client) => {
+    const { rows } = await client.query<RefreshRow>(
       `SELECT id, user_id, expires_at, revoked_at
        FROM refresh_sessions
-       WHERE token_hash = ?
+       WHERE token_hash = $1
        LIMIT 1
        FOR UPDATE`,
       [tokenHash],
@@ -203,8 +205,8 @@ export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthR
 
     if (session.revoked_at !== null) {
       // Reuse of a rotated/revoked token: commit revocation of all active sessions for this user
-      await conn.query(
-        'UPDATE refresh_sessions SET revoked_at = NOW(3) WHERE user_id = ? AND revoked_at IS NULL',
+      await client.query(
+        'UPDATE refresh_sessions SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL',
         [session.user_id],
       );
       logger.warn('Refresh token reuse detected; revoked all sessions', {
@@ -214,16 +216,16 @@ export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthR
     }
 
     if (toUtcDate(session.expires_at).getTime() <= Date.now()) {
-      await conn.query('UPDATE refresh_sessions SET revoked_at = NOW(3) WHERE id = ?', [session.id]);
+      await client.query('UPDATE refresh_sessions SET revoked_at = NOW() WHERE id = $1', [session.id]);
       return { kind: 'EXPIRED' as const };
     }
 
-    const [userRows] = await conn.query<UserRow[]>(
+    const { rows: userRows } = await client.query<UserRow>(
       `SELECT u.id, u.email, u.password_hash, u.role, u.full_name, u.phone, u.is_active,
               dp.id AS doctor_id
        FROM users u
        LEFT JOIN doctor_profiles dp ON dp.user_id = u.id
-       WHERE u.id = ?
+       WHERE u.id = $1
        LIMIT 1`,
       [session.user_id],
     );
@@ -237,17 +239,19 @@ export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthR
     const nextHash = hashRefreshToken(nextRawRefresh);
     const nextExpires = getRefreshExpiresAt();
 
-    const [insertRes] = await conn.query<ResultSetHeader>(
+    const { rows: insertRows } = await client.query<{ id: string }>(
       `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
-       VALUES (?, ?, ?)`,
+       VALUES ($1, $2, $3)
+       RETURNING id`,
       [userRow.id, nextHash, toMysqlUtc(nextExpires)],
     );
+    const nextSessionId = Number(insertRows[0]!.id);
 
-    await conn.query(
+    await client.query(
       `UPDATE refresh_sessions
-       SET revoked_at = NOW(3), replaced_by_session_id = ?
-       WHERE id = ?`,
-      [insertRes.insertId, session.id],
+       SET revoked_at = NOW(), replaced_by_session_id = $1
+       WHERE id = $2`,
+      [nextSessionId, session.id],
     );
 
     const user = mapUserRow(userRow);
@@ -255,7 +259,7 @@ export async function refreshAuthSession(rawRefreshToken: string): Promise<AuthR
       userId: user.id,
       role: user.role,
       doctorId: user.doctorId,
-      sessionId: Number(insertRes.insertId),
+      sessionId: nextSessionId,
     });
 
     return { kind: 'OK' as const, result: { accessToken, refreshToken: nextRawRefresh, user } };
@@ -281,19 +285,19 @@ export async function logoutSession(rawRefreshToken: string | undefined): Promis
   const tokenHash = hashRefreshToken(rawRefreshToken);
   const pool = getPool();
   await pool.query(
-    'UPDATE refresh_sessions SET revoked_at = NOW(3) WHERE token_hash = ? AND revoked_at IS NULL',
+    'UPDATE refresh_sessions SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL',
     [tokenHash],
   );
 }
 
 export async function getUserProfile(userId: number): Promise<PublicUser> {
   const pool = getPool();
-  const [rows] = await pool.query<UserRow[]>(
+  const { rows } = await pool.query<UserRow>(
     `SELECT u.id, u.email, u.password_hash, u.role, u.full_name, u.phone, u.is_active,
             dp.id AS doctor_id
      FROM users u
      LEFT JOIN doctor_profiles dp ON dp.user_id = u.id
-     WHERE u.id = ? AND u.is_active = 1
+     WHERE u.id = $1 AND u.is_active = 1
      LIMIT 1`,
     [userId],
   );
@@ -304,11 +308,11 @@ export async function getUserProfile(userId: number): Promise<PublicUser> {
   return mapUserRow(row);
 }
 
-interface InvitationRow extends RowDataPacket {
-  id: number;
+interface InvitationRow {
+  id: number | string;
   email: string;
   full_name: string;
-  specialty_id: number;
+  specialty_id: number | string;
   specialty_name: string;
   qualification: string;
   consultation_room: string;
@@ -321,12 +325,12 @@ export async function validateDoctorInvitation(rawToken: string) {
   const tokenHash = hashInvitationToken(rawToken);
   const pool = getPool();
 
-  const [rows] = await pool.query<InvitationRow[]>(
+  const { rows } = await pool.query<InvitationRow>(
     `SELECT di.id, di.email, di.full_name, di.specialty_id, s.name AS specialty_name,
             di.qualification, di.consultation_room, di.expires_at, di.accepted_at, di.revoked_at
      FROM doctor_invitations di
      JOIN specialties s ON s.id = di.specialty_id
-     WHERE di.token_hash = ?
+     WHERE di.token_hash = $1
      LIMIT 1`,
     [tokenHash],
   );
@@ -367,15 +371,15 @@ export async function acceptDoctorInvitation(input: {
   const refreshHash = hashRefreshToken(rawRefresh);
   const refreshExpires = getRefreshExpiresAt();
 
-  return withTransaction(async (conn) => {
-    const [rows] = await conn.query<InvitationRow[]>(
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<InvitationRow>(
       `SELECT di.id, di.email, di.full_name, di.specialty_id, s.name AS specialty_name,
               di.qualification, di.consultation_room, di.expires_at, di.accepted_at, di.revoked_at
        FROM doctor_invitations di
        JOIN specialties s ON s.id = di.specialty_id
-       WHERE di.token_hash = ?
+       WHERE di.token_hash = $1
        LIMIT 1
-       FOR UPDATE`,
+       FOR UPDATE OF di`,
       [tokenHash],
     );
 
@@ -394,36 +398,39 @@ export async function acceptDoctorInvitation(input: {
     }
 
     const email = inv.email.toLowerCase();
-    const [existingUsers] = await conn.query<RowDataPacket[]>(
-      'SELECT id FROM users WHERE email = ? LIMIT 1',
+    const { rows: existingUsers } = await client.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1 LIMIT 1',
       [email],
     );
     if (existingUsers.length > 0) {
       throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
     }
 
-    const [userRes] = await conn.query<ResultSetHeader>(
+    const { rows: userRows } = await client.query<{ id: string }>(
       `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
-       VALUES (?, ?, 'DOCTOR', ?, ?, 1)`,
+       VALUES ($1, $2, 'DOCTOR', $3, $4, 1)
+       RETURNING id`,
       [email, passwordHash, inv.full_name, input.phone?.trim() || null],
     );
-    const userId = Number(userRes.insertId);
+    const userId = Number(userRows[0]!.id);
 
-    const [docRes] = await conn.query<ResultSetHeader>(
+    const { rows: docRows } = await client.query<{ id: string }>(
       `INSERT INTO doctor_profiles (user_id, specialty_id, qualification, consultation_room, bio, is_bookable)
-       VALUES (?, ?, ?, ?, ?, 1)`,
+       VALUES ($1, $2, $3, $4, $5, 1)
+       RETURNING id`,
       [userId, inv.specialty_id, inv.qualification, inv.consultation_room, input.bio?.trim() || null],
     );
-    const doctorId = Number(docRes.insertId);
+    const doctorId = Number(docRows[0]!.id);
 
-    await conn.query(
-      'UPDATE doctor_invitations SET accepted_at = NOW(3) WHERE id = ?',
+    await client.query(
+      'UPDATE doctor_invitations SET accepted_at = NOW() WHERE id = $1',
       [inv.id],
     );
 
-    const [sessionRes] = await conn.query<ResultSetHeader>(
+    const { rows: sessionRows } = await client.query<{ id: string }>(
       `INSERT INTO refresh_sessions (user_id, token_hash, expires_at)
-       VALUES (?, ?, ?)`,
+       VALUES ($1, $2, $3)
+       RETURNING id`,
       [userId, refreshHash, toMysqlUtc(refreshExpires)],
     );
 
@@ -440,7 +447,7 @@ export async function acceptDoctorInvitation(input: {
       userId,
       role: 'DOCTOR',
       doctorId,
-      sessionId: Number(sessionRes.insertId),
+      sessionId: Number(sessionRows[0]!.id),
     });
     return { accessToken, refreshToken: rawRefresh, user };
   });

@@ -1,4 +1,3 @@
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
 import { closePool, getPool } from '../db/pool.js';
 import { logger } from '../lib/logger.js';
@@ -29,8 +28,8 @@ async function main() {
   const passwordHash = await hashPassword(input.password);
   const pool = getPool();
 
-  const [existing] = await pool.query<RowDataPacket[]>(
-    'SELECT id, role FROM users WHERE email = ? LIMIT 1',
+  const { rows: existing } = await pool.query<{ id: string; role: string }>(
+    'SELECT id, role FROM users WHERE email = $1 LIMIT 1',
     [email],
   );
 
@@ -39,13 +38,14 @@ async function main() {
     return;
   }
 
-  const [res] = await pool.query<ResultSetHeader>(
+  const { rows } = await pool.query<{ id: string }>(
     `INSERT INTO users (email, password_hash, role, full_name, is_active)
-     VALUES (?, ?, 'ADMIN', ?, 1)`,
+     VALUES ($1, $2, 'ADMIN', $3, 1)
+     RETURNING id`,
     [email, passwordHash, input.fullName.trim()],
   );
 
-  logger.info('Created clinic administrator account', { userId: Number(res.insertId) });
+  logger.info('Created clinic administrator account', { userId: Number(rows[0]!.id) });
 }
 
 main()

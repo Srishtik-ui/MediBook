@@ -5,11 +5,11 @@ MediBook is a full-stack clinic appointment scheduling system operating in `Asia
 ## Architecture
 
 - **`apps/web`**: React 19, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query (`vercel.json` configured for SPA routing and `/api/v1/*` proxy)
-- **`apps/api`**: Node.js 22 LTS, TypeScript, Express, Zod validation, `mysql2/promise` (UTC connections)
+- **`apps/api`**: Node.js 22 LTS, TypeScript, Express, Zod validation, `pg` (PostgreSQL with UTC sessions)
 - **`apps/api/src/workers/emailWorker.ts`**: Separate email outbox worker process with lease recovery and exponential backoff
 - **`db/migrations`**: Versioned SQL migrations (`001_initial_schema.sql`)
 - **`db/seed`**: Repeatable development fixtures (`fixtures.json`)
-- **`compose.yaml`**: Local MySQL `8.4.4` and Mailpit `v1.21`
+- **`compose.yaml`**: Local PostgreSQL `16-alpine` and Mailpit `v1.21`
 
 ## Local Setup
 
@@ -21,7 +21,7 @@ MediBook is a full-stack clinic appointment scheduling system operating in `Asia
    ```bash
    npm ci
    ```
-3. Start MySQL and Mailpit:
+3. Start PostgreSQL and Mailpit:
    ```bash
    docker compose up -d
    ```
@@ -81,7 +81,7 @@ Root `vercel.json` + `api/index.mjs` + `api/cron.mjs` configure both the React S
 3. Configure **Server Environment Variables** in Vercel Project Settings (never commit real secrets or put them in frontend vars):
    - `NODE_ENV=production`
    - `COOKIE_SECURE=true`
-   - `DATABASE_URL` (cloud MySQL 8 connection string, with TLS enabled)
+   - `DATABASE_URL` or `POSTGRES_URL` (PostgreSQL / Neon Postgres connection string, with TLS enabled)
    - `JWT_ACCESS_SECRET` and `REFRESH_TOKEN_SECRET` (two distinct random 32+ char strings)
    - `CRON_SECRET` (random 16+ char string so Vercel Cron can call `/api/cron`)
    - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`

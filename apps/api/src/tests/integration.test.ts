@@ -78,11 +78,11 @@ describe('MediBook API integration', () => {
       });
     expect(invRes.status).toBe(201);
 
-    const [outboxRows] = await pool.query(
-      'SELECT payload_json FROM email_outbox WHERE recipient_email = ? ORDER BY id DESC LIMIT 1',
+    const { rows: outboxRows } = await pool.query<{ payload_json: string | { inviteUrl: string } }>(
+      'SELECT payload_json FROM email_outbox WHERE recipient_email = $1 ORDER BY id DESC LIMIT 1',
       [doc1Email],
     );
-    const rawPayload = (outboxRows as Array<{ payload_json: string | { inviteUrl: string } }>)[0]!.payload_json;
+    const rawPayload = outboxRows[0]!.payload_json;
     const payload = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
     const inviteToken = new URL(payload.inviteUrl).searchParams.get('token')!;
 
@@ -111,36 +111,40 @@ describe('MediBook API integration', () => {
     // Clean up only records created by this test run (preserve real users & appointments)
     await pool.query(
       `UPDATE appointment_slots sl
-       JOIN doctor_profiles dp ON dp.id = sl.doctor_id
+       SET active_appointment_id = NULL
+       FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
-       SET sl.active_appointment_id = NULL
-       WHERE u.email IN (?)`,
+       WHERE dp.id = sl.doctor_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE ae FROM appointment_events ae
-       JOIN appointments a ON a.id = ae.appointment_id
-       JOIN users u ON u.id = a.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM appointment_events ae
+       USING appointments a, users u
+       WHERE a.id = ae.appointment_id
+         AND u.id = a.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE br FROM booking_requests br
-       JOIN users u ON u.id = br.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM booking_requests br
+       USING users u
+       WHERE u.id = br.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE a FROM appointments a
-       JOIN users u ON u.id = a.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM appointments a
+       USING users u
+       WHERE u.id = a.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
-    await pool.query('DELETE FROM email_outbox WHERE recipient_email IN (?)', [
+    await pool.query('DELETE FROM email_outbox WHERE recipient_email = ANY($1::text[])', [
       [...createdUserEmails, `retry.${runId}@medibook.local`],
     ]);
-    await pool.query('DELETE FROM doctor_invitations WHERE email IN (?)', [createdUserEmails]);
-    await pool.query('DELETE FROM users WHERE email IN (?)', [createdUserEmails]);
+    await pool.query('DELETE FROM doctor_invitations WHERE email = ANY($1::text[])', [createdUserEmails]);
+    await pool.query('DELETE FROM users WHERE email = ANY($1::text[])', [createdUserEmails]);
     await closePool();
   });
 
@@ -188,18 +192,17 @@ describe('MediBook API integration', () => {
 
     // Only one outbox job created, matching subject, recipient, link, and excluding medical reason
     const pool = getPool();
-    const [outboxRows] = await pool.query(
-      `SELECT template, recipient_email, subject, payload_json
-       FROM email_outbox
-       WHERE JSON_EXTRACT(payload_json, '$.appointmentId') = ?`,
-      [apptId],
-    );
-    const rows = outboxRows as Array<{
+    const { rows } = await pool.query<{
       template: string;
       recipient_email: string;
       subject: string;
       payload_json: string | Record<string, unknown>;
-    }>;
+    }>(
+      `SELECT template, recipient_email, subject, payload_json
+       FROM email_outbox
+       WHERE (payload_json->>'appointmentId')::bigint = $1`,
+      [apptId],
+    );
     expect(rows).toHaveLength(1);
     expect(rows[0]!.template).toBe('APPOINTMENT_CONFIRMED');
     expect(rows[0]!.recipient_email).toBe(p1Email);
@@ -234,22 +237,22 @@ describe('MediBook API integration', () => {
       .send({ slotId, recipientEmail: 'attacker@example.com' });
     expect(res.status).toBe(400);
 
-    const [rows] = await pool.query(
-      'SELECT id FROM email_outbox WHERE recipient_email = ?',
+    const { rows } = await pool.query(
+      'SELECT id FROM email_outbox WHERE recipient_email = $1',
       ['attacker@example.com'],
     );
-    expect((rows as unknown[]).length).toBe(0);
+    expect(rows.length).toBe(0);
   });
 
   it('allows only one winner when two patients concurrently book the same slot', async () => {
     const pool = getPool();
     const slotsRes = await request(app).get(`/api/v1/doctors/${doctor1Id}/slots`);
     const slotId = slotsRes.body.slots[0].id as number;
-    const [beforeRows] = await pool.query(
-      'SELECT COUNT(*) AS cnt FROM email_outbox WHERE recipient_email IN (?, ?)',
+    const { rows: beforeRows } = await pool.query<{ cnt: string | number }>(
+      'SELECT COUNT(*) AS cnt FROM email_outbox WHERE recipient_email IN ($1, $2)',
       [p1Email, p2Email],
     );
-    const countBefore = Number((beforeRows as Array<{ cnt: number }>)[0]!.cnt);
+    const countBefore = Number(beforeRows[0]!.cnt);
 
     const [r1, r2] = await Promise.all([
       request(app)
@@ -270,11 +273,11 @@ describe('MediBook API integration', () => {
     expect(loser.body.error.code).toBe('SLOT_UNAVAILABLE');
 
     // Only the winning booking inserts a confirmation email job
-    const [afterRows] = await pool.query(
-      'SELECT COUNT(*) AS cnt FROM email_outbox WHERE recipient_email IN (?, ?)',
+    const { rows: afterRows } = await pool.query<{ cnt: string | number }>(
+      'SELECT COUNT(*) AS cnt FROM email_outbox WHERE recipient_email IN ($1, $2)',
       [p1Email, p2Email],
     );
-    const countAfter = Number((afterRows as Array<{ cnt: number }>)[0]!.cnt);
+    const countAfter = Number(afterRows[0]!.cnt);
     expect(countAfter - countBefore).toBe(1);
   });
 
@@ -398,8 +401,11 @@ describe('MediBook API integration', () => {
     expect(cancelRepeat.status).toBe(200);
 
     const pool = getPool();
-    const [slotRows] = await pool.query('SELECT active_appointment_id FROM appointment_slots WHERE id = ?', [slotId]);
-    const activeApptId = (slotRows as Array<{ active_appointment_id: number }>)[0]?.active_appointment_id;
+    const { rows: slotRows } = await pool.query<{ active_appointment_id: number | string | null }>(
+      'SELECT active_appointment_id FROM appointment_slots WHERE id = $1',
+      [slotId],
+    );
+    const activeApptId = slotRows[0]?.active_appointment_id;
     expect(Number(activeApptId)).toBe(appt2Id);
   });
 
@@ -445,8 +451,8 @@ describe('MediBook API integration', () => {
 
     await pool.query(
       `UPDATE email_outbox
-       SET recipient_email = ?, next_attempt_at_utc = DATE_SUB(NOW(3), INTERVAL 1 DAY)
-       WHERE JSON_EXTRACT(payload_json, '$.appointmentId') = ?`,
+       SET recipient_email = $1, next_attempt_at_utc = NOW() - INTERVAL '1 day'
+       WHERE (payload_json->>'appointmentId')::bigint = $2`,
       [retryEmail, apptId],
     );
 
@@ -463,17 +469,19 @@ describe('MediBook API integration', () => {
     const r1 = await processSingleEmailJob(failingSender, 'worker-test-1', 60);
     expect(r1).toBe('RETRIED');
 
-    const [apptRows] = await pool.query('SELECT status FROM appointments WHERE id = ?', [apptId]);
-    expect((apptRows as Array<{ status: string }>)[0]!.status).toBe('CONFIRMED');
+    const { rows: apptRows } = await pool.query<{ status: string }>('SELECT status FROM appointments WHERE id = $1', [
+      apptId,
+    ]);
+    expect(apptRows[0]!.status).toBe('CONFIRMED');
 
     // Simulate due retry time & crashed worker lease
     await pool.query(
       `UPDATE email_outbox
        SET status = 'PROCESSING',
            lease_owner = 'crashed-worker',
-           lease_expires_at_utc = DATE_SUB(NOW(3), INTERVAL 5 SECOND),
-           next_attempt_at_utc = DATE_SUB(NOW(3), INTERVAL 1 DAY)
-       WHERE recipient_email = ?`,
+           lease_expires_at_utc = NOW() - INTERVAL '5 seconds',
+           next_attempt_at_utc = NOW() - INTERVAL '1 day'
+       WHERE recipient_email = $1`,
       [retryEmail],
     );
 
@@ -481,11 +489,11 @@ describe('MediBook API integration', () => {
     const r2 = await processSingleEmailJob(okSender, 'worker-test-2', 60);
     expect(r2).toBe('SENT');
 
-    const [sentRows] = await pool.query(
-      'SELECT status, sent_at_utc FROM email_outbox WHERE recipient_email = ? LIMIT 1',
+    const { rows: sentRows } = await pool.query<{ status: string; sent_at_utc: Date | null }>(
+      'SELECT status, sent_at_utc FROM email_outbox WHERE recipient_email = $1 LIMIT 1',
       [retryEmail],
     );
-    const jobState = (sentRows as Array<{ status: string; sent_at_utc: Date | null }>)[0]!;
+    const jobState = sentRows[0]!;
     expect(jobState.status).toBe('SENT');
     expect(jobState.sent_at_utc).not.toBeNull();
   });
@@ -509,11 +517,11 @@ describe('MediBook API integration', () => {
       });
     expect(inviteRes.status).toBe(201);
 
-    const [outboxRows] = await pool.query(
-      `SELECT payload_json FROM email_outbox WHERE recipient_email = ? ORDER BY id DESC LIMIT 1`,
+    const { rows: outboxRows } = await pool.query<{ payload_json: string | { inviteUrl: string } }>(
+      'SELECT payload_json FROM email_outbox WHERE recipient_email = $1 ORDER BY id DESC LIMIT 1',
       [inviteEmail],
     );
-    const rawPayload = (outboxRows as Array<{ payload_json: string | { inviteUrl: string } }>)[0]!.payload_json;
+    const rawPayload = outboxRows[0]!.payload_json;
     const payload = typeof rawPayload === 'string' ? JSON.parse(rawPayload) : rawPayload;
     const inviteToken = new URL(payload.inviteUrl).searchParams.get('token')!;
 
@@ -553,7 +561,7 @@ describe('MediBook API integration', () => {
     expect(earlyRes.body.error.code).toBe('APPOINTMENT_NOT_ENDED');
 
     await pool.query(
-      'UPDATE appointments SET starts_at_utc = DATE_SUB(NOW(3), INTERVAL 2 HOUR), ends_at_utc = DATE_SUB(NOW(3), INTERVAL 1 HOUR) WHERE id = ?',
+      "UPDATE appointments SET starts_at_utc = NOW() - INTERVAL '2 hours', ends_at_utc = NOW() - INTERVAL '1 hour' WHERE id = $1",
       [apptId],
     );
 
@@ -616,7 +624,7 @@ describe('MediBook API integration', () => {
     expect(regSec.status).toBe(201);
     const secToken = regSec.body.accessToken as string;
 
-    await pool.query('UPDATE users SET is_active = 0 WHERE email = ?', [secEmail]);
+    await pool.query('UPDATE users SET is_active = 0 WHERE email = $1', [secEmail]);
     const blockedRes = await request(app)
       .get('/api/v1/appointments/mine')
       .set('Authorization', `Bearer ${secToken}`);

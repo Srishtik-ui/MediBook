@@ -2,15 +2,14 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { waitUntil } from '@vercel/functions';
-import type { RowDataPacket } from 'mysql2/promise';
 import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 import { closePool, getPool, withTransaction } from '../db/pool.js';
 import { logger } from '../lib/logger.js';
 import { renderEmailTemplate } from './emailTemplates.js';
 
-export interface EmailJobRow extends RowDataPacket {
-  id: number;
+export interface EmailJobRow {
+  id: number | string;
   template: string;
   recipient_email: string;
   subject: string;
@@ -51,12 +50,12 @@ export async function claimNextEmailJob(
   leaseOwner: string,
   leaseSeconds = env.EMAIL_WORKER_LEASE_SECONDS,
 ): Promise<EmailJobRow | null> {
-  return withTransaction(async (conn) => {
-    const [rows] = await conn.query<EmailJobRow[]>(
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<EmailJobRow>(
       `SELECT id, template, recipient_email, subject, payload_json, attempts, max_attempts
        FROM email_outbox
-       WHERE (status = 'PENDING' AND next_attempt_at_utc <= NOW(3))
-          OR (status = 'PROCESSING' AND lease_expires_at_utc <= NOW(3))
+       WHERE (status = 'PENDING' AND next_attempt_at_utc <= NOW())
+          OR (status = 'PROCESSING' AND lease_expires_at_utc <= NOW())
        ORDER BY next_attempt_at_utc ASC, id ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED`,
@@ -67,13 +66,13 @@ export async function claimNextEmailJob(
       return null;
     }
 
-    await conn.query(
+    await client.query(
       `UPDATE email_outbox
        SET status = 'PROCESSING',
-           lease_owner = ?,
-           lease_expires_at_utc = DATE_ADD(NOW(3), INTERVAL ? SECOND),
+           lease_owner = $1,
+           lease_expires_at_utc = NOW() + make_interval(secs => $2),
            attempts = attempts + 1
-       WHERE id = ?`,
+       WHERE id = $3`,
       [leaseOwner, leaseSeconds, job.id],
     );
 
@@ -115,11 +114,11 @@ export async function processSingleEmailJob(
     await pool.query(
       `UPDATE email_outbox
        SET status = 'SENT',
-           sent_at_utc = NOW(3),
+           sent_at_utc = NOW(),
            lease_owner = NULL,
            lease_expires_at_utc = NULL,
            last_error = NULL
-       WHERE id = ? AND lease_owner = ?`,
+       WHERE id = $1 AND lease_owner = $2`,
       [job.id, leaseOwner],
     );
 
@@ -134,8 +133,8 @@ export async function processSingleEmailJob(
          SET status = 'FAILED',
              lease_owner = NULL,
              lease_expires_at_utc = NULL,
-             last_error = ?
-         WHERE id = ? AND lease_owner = ?`,
+             last_error = $1
+         WHERE id = $2 AND lease_owner = $3`,
         [errMessage.slice(0, 2000), job.id, leaseOwner],
       );
       logger.error('Email job permanently failed', {
@@ -151,11 +150,11 @@ export async function processSingleEmailJob(
     await pool.query(
       `UPDATE email_outbox
        SET status = 'PENDING',
-           next_attempt_at_utc = DATE_ADD(NOW(3), INTERVAL ? SECOND),
+           next_attempt_at_utc = NOW() + make_interval(secs => $1),
            lease_owner = NULL,
            lease_expires_at_utc = NULL,
-           last_error = ?
-       WHERE id = ? AND lease_owner = ?`,
+           last_error = $2
+       WHERE id = $3 AND lease_owner = $4`,
       [backoffSeconds, errMessage.slice(0, 2000), job.id, leaseOwner],
     );
 

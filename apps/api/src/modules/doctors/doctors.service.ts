@@ -1,4 +1,3 @@
-import type { RowDataPacket } from 'mysql2/promise';
 import { getPool, withTransaction } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
 import {
@@ -11,17 +10,17 @@ import {
 } from '../../lib/time.js';
 import { regenerateDoctorSlotsInTx } from '../availability/slotGenerator.service.js';
 
-interface SpecialtyRow extends RowDataPacket {
-  id: number;
+interface SpecialtyRow {
+  id: number | string;
   name: string;
   slug: string;
 }
 
-interface DoctorDirectoryRow extends RowDataPacket {
-  doctor_id: number;
-  user_id: number;
+interface DoctorDirectoryRow {
+  doctor_id: number | string;
+  user_id: number | string;
   full_name: string;
-  specialty_id: number;
+  specialty_id: number | string;
   specialty_name: string;
   specialty_slug: string;
   qualification: string;
@@ -31,18 +30,18 @@ interface DoctorDirectoryRow extends RowDataPacket {
   next_available_utc: Date | string | null;
 }
 
-interface SlotRow extends RowDataPacket {
-  id: number;
-  doctor_id: number;
+interface SlotRow {
+  id: number | string;
+  doctor_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
   is_open: number;
-  active_appointment_id: number | null;
+  active_appointment_id: number | string | null;
 }
 
 export async function listSpecialties() {
   const pool = getPool();
-  const [rows] = await pool.query<SpecialtyRow[]>(
+  const { rows } = await pool.query<SpecialtyRow>(
     'SELECT id, name, slug FROM specialties ORDER BY name ASC',
   );
   return rows.map((r) => ({
@@ -68,21 +67,26 @@ export async function searchDoctors(filters: {
   if (filters.q && filters.q.trim()) {
     const escaped = filters.q.trim().replace(/[\\%_]/g, '\\$&');
     const like = `%${escaped}%`;
+    const p1 = `$${params.length + 1}`;
+    const p2 = `$${params.length + 2}`;
+    const p3 = `$${params.length + 3}`;
     conditions.push(
-      "(u.full_name LIKE ? ESCAPE '\\\\' OR s.name LIKE ? ESCAPE '\\\\' OR dp.qualification LIKE ? ESCAPE '\\\\')",
+      `(u.full_name ILIKE ${p1} ESCAPE '\\' OR s.name ILIKE ${p2} ESCAPE '\\' OR dp.qualification ILIKE ${p3} ESCAPE '\\')`,
     );
     params.push(like, like, like);
   }
 
   if (filters.specialty && filters.specialty.trim()) {
-    conditions.push('s.slug = ?');
+    const p = `$${params.length + 1}`;
+    conditions.push(`s.slug = ${p}`);
     params.push(filters.specialty.trim());
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const nowUtc = toMysqlUtc(new Date());
+  const nowParam = `$${params.length + 1}`;
 
-  const [rows] = await pool.query<DoctorDirectoryRow[]>(
+  const { rows } = await pool.query<DoctorDirectoryRow>(
     `SELECT dp.id AS doctor_id,
             u.id AS user_id,
             u.full_name,
@@ -99,14 +103,14 @@ export async function searchDoctors(filters: {
               WHERE sl.doctor_id = dp.id
                 AND sl.is_open = 1
                 AND sl.active_appointment_id IS NULL
-                AND sl.starts_at_utc > ?
+                AND sl.starts_at_utc > ${nowParam}
             ) AS next_available_utc
      FROM doctor_profiles dp
      JOIN users u ON u.id = dp.user_id
      JOIN specialties s ON s.id = dp.specialty_id
      ${whereClause}
      ORDER BY u.full_name ASC`,
-    [nowUtc, ...params],
+    [...params, nowUtc],
   );
 
   return rows.map((r) => ({
@@ -131,7 +135,7 @@ export async function getDoctorById(doctorId: number) {
   const pool = getPool();
   const nowUtc = toMysqlUtc(new Date());
 
-  const [rows] = await pool.query<DoctorDirectoryRow[]>(
+  const { rows } = await pool.query<DoctorDirectoryRow>(
     `SELECT dp.id AS doctor_id,
             u.id AS user_id,
             u.full_name,
@@ -148,12 +152,12 @@ export async function getDoctorById(doctorId: number) {
               WHERE sl.doctor_id = dp.id
                 AND sl.is_open = 1
                 AND sl.active_appointment_id IS NULL
-                AND sl.starts_at_utc > ?
+                AND sl.starts_at_utc > $1
             ) AS next_available_utc
      FROM doctor_profiles dp
      JOIN users u ON u.id = dp.user_id
      JOIN specialties s ON s.id = dp.specialty_id
-     WHERE dp.id = ? AND u.is_active = 1
+     WHERE dp.id = $2 AND u.is_active = 1
      LIMIT 1`,
     [nowUtc, doctorId],
   );
@@ -198,14 +202,14 @@ export async function getDoctorAvailableSlots(doctorId: number, localDate?: stri
     return { doctor, slots: [] };
   }
 
-  const [rows] = await pool.query<SlotRow[]>(
+  const { rows } = await pool.query<SlotRow>(
     `SELECT id, doctor_id, starts_at_utc, ends_at_utc, is_open, active_appointment_id
      FROM appointment_slots
-     WHERE doctor_id = ?
+     WHERE doctor_id = $1
        AND is_open = 1
        AND active_appointment_id IS NULL
-       AND starts_at_utc > ?
-       AND starts_at_utc < ?
+       AND starts_at_utc > $2
+       AND starts_at_utc < $3
      ORDER BY starts_at_utc ASC`,
     [doctorId, toMysqlUtc(effectiveStart), toMysqlUtc(targetEnd)],
   );
@@ -228,16 +232,16 @@ export async function getDoctorAvailableSlots(doctorId: number, localDate?: stri
   };
 }
 
-interface WeeklyAvailRow extends RowDataPacket {
-  id: number;
+interface WeeklyAvailRow {
+  id: number | string;
   day_of_week: number;
   start_local_time: string;
   end_local_time: string;
   is_active: number;
 }
 
-interface ExceptionAvailRow extends RowDataPacket {
-  id: number;
+interface ExceptionAvailRow {
+  id: number | string;
   exception_date: string;
   is_available: number;
   start_local_time: string | null;
@@ -247,25 +251,25 @@ interface ExceptionAvailRow extends RowDataPacket {
 
 export async function getDoctorScheduleConfig(doctorId: number) {
   const pool = getPool();
-  const [weekly] = await pool.query<WeeklyAvailRow[]>(
+  const { rows: weekly } = await pool.query<WeeklyAvailRow>(
     `SELECT id, day_of_week,
-            TIME_FORMAT(start_local_time, '%H:%i') AS start_local_time,
-            TIME_FORMAT(end_local_time, '%H:%i') AS end_local_time,
+            TO_CHAR(start_local_time, 'HH24:MI') AS start_local_time,
+            TO_CHAR(end_local_time, 'HH24:MI') AS end_local_time,
             is_active
      FROM weekly_availability
-     WHERE doctor_id = ? AND is_active = 1
+     WHERE doctor_id = $1 AND is_active = 1
      ORDER BY day_of_week ASC, start_local_time ASC`,
     [doctorId],
   );
 
-  const [exceptions] = await pool.query<ExceptionAvailRow[]>(
-    `SELECT id, DATE_FORMAT(exception_date, '%Y-%m-%d') AS exception_date,
+  const { rows: exceptions } = await pool.query<ExceptionAvailRow>(
+    `SELECT id, TO_CHAR(exception_date, 'YYYY-MM-DD') AS exception_date,
             is_available,
-            TIME_FORMAT(start_local_time, '%H:%i') AS start_local_time,
-            TIME_FORMAT(end_local_time, '%H:%i') AS end_local_time,
+            TO_CHAR(start_local_time, 'HH24:MI') AS start_local_time,
+            TO_CHAR(end_local_time, 'HH24:MI') AS end_local_time,
             reason
      FROM availability_exceptions
-     WHERE doctor_id = ?
+     WHERE doctor_id = $1
      ORDER BY exception_date ASC`,
     [doctorId],
   );
@@ -292,29 +296,28 @@ export async function replaceWeeklyAvailability(
   doctorId: number,
   windows: Array<{ dayOfWeek: number; startLocalTime: string; endLocalTime: string }>,
 ) {
-  return withTransaction(async (conn) => {
-    const [docRows] = await conn.query<RowDataPacket[]>(
-      'SELECT id FROM doctor_profiles WHERE id = ? FOR UPDATE',
+  return withTransaction(async (client) => {
+    const { rows: docRows } = await client.query<{ id: string }>(
+      'SELECT id FROM doctor_profiles WHERE id = $1 FOR UPDATE',
       [doctorId],
     );
     if (docRows.length === 0) {
       throw new AppError(404, 'DOCTOR_NOT_FOUND', 'Doctor profile not found');
     }
 
-    await conn.query('DELETE FROM weekly_availability WHERE doctor_id = ?', [doctorId]);
+    await client.query('DELETE FROM weekly_availability WHERE doctor_id = $1', [doctorId]);
 
     for (const w of windows) {
-      await conn.query(
+      await client.query(
         `INSERT INTO weekly_availability (doctor_id, day_of_week, start_local_time, end_local_time, is_active)
-         VALUES (?, ?, ?, ?, 1)`,
+         VALUES ($1, $2, $3, $4, 1)`,
         [doctorId, w.dayOfWeek, `${w.startLocalTime}:00`, `${w.endLocalTime}:00`],
       );
     }
 
-    const summary = await regenerateDoctorSlotsInTx(conn, doctorId, {
+    return regenerateDoctorSlotsInTx(client, doctorId, {
       rejectOnBookingConflict: true,
     });
-    return summary;
   });
 }
 
@@ -328,9 +331,9 @@ export async function upsertAvailabilityException(
     reason?: string;
   },
 ) {
-  return withTransaction(async (conn) => {
-    const [docRows] = await conn.query<RowDataPacket[]>(
-      'SELECT id FROM doctor_profiles WHERE id = ? FOR UPDATE',
+  return withTransaction(async (client) => {
+    const { rows: docRows } = await client.query<{ id: string }>(
+      'SELECT id FROM doctor_profiles WHERE id = $1 FOR UPDATE',
       [doctorId],
     );
     if (docRows.length === 0) {
@@ -340,14 +343,15 @@ export async function upsertAvailabilityException(
     const startSql = input.isAvailable && input.startLocalTime ? `${input.startLocalTime}:00` : null;
     const endSql = input.isAvailable && input.endLocalTime ? `${input.endLocalTime}:00` : null;
 
-    await conn.query(
+    await client.query(
       `INSERT INTO availability_exceptions (doctor_id, exception_date, is_available, start_local_time, end_local_time, reason)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE
-         is_available = VALUES(is_available),
-         start_local_time = VALUES(start_local_time),
-         end_local_time = VALUES(end_local_time),
-         reason = VALUES(reason)`,
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (doctor_id, exception_date) DO UPDATE SET
+         is_available = EXCLUDED.is_available,
+         start_local_time = EXCLUDED.start_local_time,
+         end_local_time = EXCLUDED.end_local_time,
+         reason = EXCLUDED.reason,
+         updated_at = NOW()`,
       [
         doctorId,
         input.exceptionDate,
@@ -358,32 +362,31 @@ export async function upsertAvailabilityException(
       ],
     );
 
-    return regenerateDoctorSlotsInTx(conn, doctorId, {
+    return regenerateDoctorSlotsInTx(client, doctorId, {
       rejectOnBookingConflict: true,
     });
   });
 }
 
 export async function deleteAvailabilityException(doctorId: number, exceptionId: number) {
-  return withTransaction(async (conn) => {
-    const [docRows] = await conn.query<RowDataPacket[]>(
-      'SELECT id FROM doctor_profiles WHERE id = ? FOR UPDATE',
+  return withTransaction(async (client) => {
+    const { rows: docRows } = await client.query<{ id: string }>(
+      'SELECT id FROM doctor_profiles WHERE id = $1 FOR UPDATE',
       [doctorId],
     );
     if (docRows.length === 0) {
       throw new AppError(404, 'DOCTOR_NOT_FOUND', 'Doctor profile not found');
     }
 
-    const [delRes] = await conn.query(
-      'DELETE FROM availability_exceptions WHERE id = ? AND doctor_id = ?',
+    const delRes = await client.query(
+      'DELETE FROM availability_exceptions WHERE id = $1 AND doctor_id = $2',
       [exceptionId, doctorId],
     );
-    const affected = (delRes as { affectedRows: number }).affectedRows;
-    if (affected === 0) {
+    if ((delRes.rowCount ?? 0) === 0) {
       throw new AppError(404, 'EXCEPTION_NOT_FOUND', 'Availability exception not found');
     }
 
-    return regenerateDoctorSlotsInTx(conn, doctorId, {
+    return regenerateDoctorSlotsInTx(client, doctorId, {
       rejectOnBookingConflict: true,
     });
   });

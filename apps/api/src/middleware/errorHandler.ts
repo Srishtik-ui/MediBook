@@ -34,8 +34,8 @@ export function errorHandler(
     return;
   }
 
-  const mysqlErr = err as { code?: string; errno?: number; message?: string };
-  if (mysqlErr?.code === 'ER_DUP_ENTRY') {
+  const dbErr = err as { code?: string; message?: string };
+  if (dbErr?.code === '23505' || dbErr?.code === 'ER_DUP_ENTRY') {
     res.status(409).json({
       error: {
         code: 'CONFLICT',
@@ -45,7 +45,13 @@ export function errorHandler(
     return;
   }
 
-  if (mysqlErr?.code === 'ER_LOCK_DEADLOCK' || mysqlErr?.code === 'ER_LOCK_WAIT_TIMEOUT') {
+  if (
+    dbErr?.code === '40P01' ||
+    dbErr?.code === '40001' ||
+    dbErr?.code === '55P03' ||
+    dbErr?.code === 'ER_LOCK_DEADLOCK' ||
+    dbErr?.code === 'ER_LOCK_WAIT_TIMEOUT'
+  ) {
     res.status(409).json({
       error: {
         code: 'CONCURRENT_CONFLICT',
@@ -64,10 +70,18 @@ export function errorHandler(
     'ER_ACCESS_DENIED_ERROR',
     'HANDSHAKE_SSL_ERROR',
     'ER_NO_SUCH_TABLE',
+    '57P01',
+    '57P03',
+    '28P01',
+    '28000',
+    '42P01',
+    '08000',
+    '08003',
+    '08006',
   ]);
-  if (mysqlErr?.code && dbUnavailableCodes.has(mysqlErr.code)) {
+  if (dbErr?.code && dbUnavailableCodes.has(dbErr.code)) {
     logger.error('Database unavailable during request', {
-      code: mysqlErr.code,
+      code: dbErr.code,
       error: err instanceof Error ? err.message : String(err),
     });
     res.status(503).json({
@@ -80,7 +94,7 @@ export function errorHandler(
   }
 
   logger.error('Unhandled request error', {
-    code: mysqlErr?.code,
+    code: dbErr?.code,
     error: err instanceof Error ? err.message : String(err),
   });
 

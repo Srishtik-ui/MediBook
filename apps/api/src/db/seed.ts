@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { env } from '../config/env.js';
 import { closePool, getPool, withTransaction } from './pool.js';
 import { logger } from '../lib/logger.js';
@@ -41,13 +40,12 @@ export async function runSeed(): Promise<void> {
   // 1. Specialties
   const specialtyIdBySlug = new Map<string, number>();
   for (const spec of fixtures.specialties) {
-    await pool.query(
-      'INSERT INTO specialties (name, slug) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)',
+    const { rows } = await pool.query<{ id: string }>(
+      `INSERT INTO specialties (name, slug)
+       VALUES ($1, $2)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
+       RETURNING id`,
       [spec.name, spec.slug],
-    );
-    const [rows] = await pool.query<RowDataPacket[]>(
-      'SELECT id FROM specialties WHERE slug = ? LIMIT 1',
-      [spec.slug],
     );
     specialtyIdBySlug.set(spec.slug, Number(rows[0]!.id));
   }
@@ -56,8 +54,10 @@ export async function runSeed(): Promise<void> {
   const adminHash = await hashPassword(fixtures.admin.password);
   await pool.query(
     `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
-     VALUES (?, ?, 'ADMIN', ?, ?, 1)
-     ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), full_name = VALUES(full_name)`,
+     VALUES ($1, $2, 'ADMIN', $3, $4, 1)
+     ON CONFLICT (email) DO UPDATE SET
+       password_hash = EXCLUDED.password_hash,
+       full_name = EXCLUDED.full_name`,
     [fixtures.admin.email.toLowerCase(), adminHash, fixtures.admin.fullName, fixtures.admin.phone],
   );
 
@@ -66,8 +66,8 @@ export async function runSeed(): Promise<void> {
     const pHash = await hashPassword(p.password);
     await pool.query(
       `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
-       VALUES (?, ?, 'PATIENT', ?, ?, 1)
-       ON DUPLICATE KEY UPDATE full_name = VALUES(full_name)`,
+       VALUES ($1, $2, 'PATIENT', $3, $4, 1)
+       ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name`,
       [p.email.toLowerCase(), pHash, p.fullName, p.phone],
     );
   }
@@ -79,9 +79,9 @@ export async function runSeed(): Promise<void> {
 
     const dHash = await hashPassword(doc.password);
 
-    await withTransaction(async (conn) => {
-      const [existingUser] = await conn.query<RowDataPacket[]>(
-        'SELECT id FROM users WHERE email = ? LIMIT 1',
+    await withTransaction(async (client) => {
+      const { rows: existingUser } = await client.query<{ id: string }>(
+        'SELECT id FROM users WHERE email = $1 LIMIT 1',
         [doc.email.toLowerCase()],
       );
 
@@ -89,16 +89,17 @@ export async function runSeed(): Promise<void> {
       if (existingUser.length > 0) {
         userId = Number(existingUser[0]!.id);
       } else {
-        const [uRes] = await conn.query<ResultSetHeader>(
+        const { rows: uRes } = await client.query<{ id: string }>(
           `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
-           VALUES (?, ?, 'DOCTOR', ?, ?, 1)`,
+           VALUES ($1, $2, 'DOCTOR', $3, $4, 1)
+           RETURNING id`,
           [doc.email.toLowerCase(), dHash, doc.fullName, doc.phone],
         );
-        userId = Number(uRes.insertId);
+        userId = Number(uRes[0]!.id);
       }
 
-      const [existingProfile] = await conn.query<RowDataPacket[]>(
-        'SELECT id FROM doctor_profiles WHERE user_id = ? LIMIT 1',
+      const { rows: existingProfile } = await client.query<{ id: string }>(
+        'SELECT id FROM doctor_profiles WHERE user_id = $1 LIMIT 1',
         [userId],
       );
 
@@ -106,9 +107,10 @@ export async function runSeed(): Promise<void> {
       if (existingProfile.length > 0) {
         doctorId = Number(existingProfile[0]!.id);
       } else {
-        const [dpRes] = await conn.query<ResultSetHeader>(
+        const { rows: dpRes } = await client.query<{ id: string }>(
           `INSERT INTO doctor_profiles (user_id, specialty_id, qualification, consultation_room, bio, is_bookable)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id`,
           [
             userId,
             specialtyId,
@@ -118,19 +120,19 @@ export async function runSeed(): Promise<void> {
             doc.isBookable ? 1 : 0,
           ],
         );
-        doctorId = Number(dpRes.insertId);
+        doctorId = Number(dpRes[0]!.id);
 
         for (const w of doc.weeklyHours) {
-          await conn.query(
+          await client.query(
             `INSERT INTO weekly_availability (doctor_id, day_of_week, start_local_time, end_local_time, is_active)
-             VALUES (?, ?, ?, ?, 1)`,
+             VALUES ($1, $2, $3, $4, 1)`,
             [doctorId, w.dayOfWeek, w.startLocalTime, w.endLocalTime],
           );
         }
       }
 
-      await conn.query('SELECT id FROM doctor_profiles WHERE id = ? FOR UPDATE', [doctorId]);
-      await regenerateDoctorSlotsInTx(conn, doctorId, { rejectOnBookingConflict: false });
+      await client.query('SELECT id FROM doctor_profiles WHERE id = $1 FOR UPDATE', [doctorId]);
+      await regenerateDoctorSlotsInTx(client, doctorId, { rejectOnBookingConflict: false });
     });
   }
 

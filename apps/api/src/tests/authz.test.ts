@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { env, loadEnv } from '../config/env.js';
 import { ensureSchemaInitialized, runMigrations } from '../db/migrate.js';
-import { buildMysqlConnectionConfig, closePool, createPool, getPool } from '../db/pool.js';
+import { buildPgPoolConfig, closePool, createPool, getPool } from '../db/pool.js';
 import { runSeed } from '../db/seed.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import { vercelApiHandler, vercelCronHandler } from '../vercelHandler.js';
@@ -81,11 +81,11 @@ describe('MediBook authorization, ownership, and session matrix', () => {
         });
       expect(invRes.status).toBe(201);
 
-      const [outbox] = await pool.query(
-        'SELECT payload_json FROM email_outbox WHERE recipient_email = ? ORDER BY id DESC LIMIT 1',
+      const { rows: outbox } = await pool.query<{ payload_json: string | { inviteUrl: string } }>(
+        'SELECT payload_json FROM email_outbox WHERE recipient_email = $1 ORDER BY id DESC LIMIT 1',
         [email],
       );
-      const raw = (outbox as Array<{ payload_json: string | { inviteUrl: string } }>)[0]!.payload_json;
+      const raw = outbox[0]!.payload_json;
       const payload = typeof raw === 'string' ? JSON.parse(raw) : raw;
       const inviteToken = new URL(payload.inviteUrl).searchParams.get('token')!;
 
@@ -154,34 +154,38 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     const pool = getPool();
     await pool.query(
       `UPDATE appointment_slots sl
-       JOIN doctor_profiles dp ON dp.id = sl.doctor_id
+       SET active_appointment_id = NULL
+       FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
-       SET sl.active_appointment_id = NULL
-       WHERE u.email IN (?)`,
+       WHERE dp.id = sl.doctor_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE ae FROM appointment_events ae
-       JOIN appointments a ON a.id = ae.appointment_id
-       JOIN users u ON u.id = a.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM appointment_events ae
+       USING appointments a, users u
+       WHERE a.id = ae.appointment_id
+         AND u.id = a.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE br FROM booking_requests br
-       JOIN users u ON u.id = br.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM booking_requests br
+       USING users u
+       WHERE u.id = br.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
     await pool.query(
-      `DELETE a FROM appointments a
-       JOIN users u ON u.id = a.patient_id
-       WHERE u.email IN (?)`,
+      `DELETE FROM appointments a
+       USING users u
+       WHERE u.id = a.patient_id
+         AND u.email = ANY($1::text[])`,
       [createdUserEmails],
     );
-    await pool.query('DELETE FROM email_outbox WHERE recipient_email IN (?)', [createdUserEmails]);
-    await pool.query('DELETE FROM doctor_invitations WHERE email IN (?)', [createdUserEmails]);
-    await pool.query('DELETE FROM users WHERE email IN (?)', [createdUserEmails]);
+    await pool.query('DELETE FROM email_outbox WHERE recipient_email = ANY($1::text[])', [createdUserEmails]);
+    await pool.query('DELETE FROM doctor_invitations WHERE email = ANY($1::text[])', [createdUserEmails]);
+    await pool.query('DELETE FROM users WHERE email = ANY($1::text[])', [createdUserEmails]);
     await closePool();
   });
 
@@ -300,10 +304,15 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     expect(p2Cancel.status).toBe(403);
 
     // DB state remained untouched
-    const [apptRows] = await pool.query('SELECT status FROM appointments WHERE id = ?', [p1ApptId]);
-    expect((apptRows as Array<{ status: string }>)[0]!.status).toBe('CONFIRMED');
-    const [docRows] = await pool.query('SELECT is_bookable FROM doctor_profiles WHERE id = ?', [doc1Id]);
-    expect((docRows as Array<{ is_bookable: number }>)[0]!.is_bookable).toBe(1);
+    const { rows: apptRows } = await pool.query<{ status: string }>('SELECT status FROM appointments WHERE id = $1', [
+      p1ApptId,
+    ]);
+    expect(apptRows[0]!.status).toBe('CONFIRMED');
+    const { rows: docRows } = await pool.query<{ is_bookable: number }>(
+      'SELECT is_bookable FROM doctor_profiles WHERE id = $1',
+      [doc1Id],
+    );
+    expect(Number(docRows[0]!.is_bookable)).toBe(1);
   });
 
   it('blocks doctors from admin routes, patient routes, and other doctors schedules/appointments', async () => {
@@ -367,8 +376,10 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     expect(doc2DelEx.status).toBe(404);
 
     // Doctor 1's exception still exists in DB
-    const [exRows] = await pool.query('SELECT id FROM availability_exceptions WHERE id = ?', [doc1ExceptionId]);
-    expect((exRows as unknown[]).length).toBe(1);
+    const { rows: exRows } = await pool.query('SELECT id FROM availability_exceptions WHERE id = $1', [
+      doc1ExceptionId,
+    ]);
+    expect(exRows.length).toBe(1);
   });
 
   it('allows admin legitimate workflows and blocks admin from patient/doctor-only routes', async () => {
@@ -478,7 +489,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
 
     // Role change in DB invalidates previously issued JWT immediately
     const login3 = await loginAs(sessionEmail, 'TestPassword123!');
-    await pool.query("UPDATE users SET role = 'ADMIN' WHERE email = ?", [sessionEmail]);
+    await pool.query("UPDATE users SET role = 'ADMIN' WHERE email = $1", [sessionEmail]);
     const staleRoleToken = await request(app)
       .get('/api/v1/appointments/mine')
       .set('Authorization', `Bearer ${login3.token}`);
@@ -593,12 +604,12 @@ describe('MediBook authorization, ownership, and session matrix', () => {
       else process.env.COOKIE_SECURE = prevCookieSecure;
     }
 
-    // TLS normalization for cloud MySQL URLs and cold-start schema check
-    const tlsCfg = buildMysqlConnectionConfig(
-      'mysql://user:pass@cloud-db.example:4000/medibook?sslmode=require',
+    // TLS configuration for cloud PostgreSQL URLs and cold-start schema check
+    const tlsCfg = buildPgPoolConfig(
+      'postgresql://user:pass@cloud-db.example:5432/medibook?sslmode=require',
     );
     expect(tlsCfg.ssl).toEqual({ rejectUnauthorized: true });
-    expect(tlsCfg.uri).not.toContain('sslmode');
+    expect(tlsCfg.connectionString).toContain('cloud-db.example');
 
     await ensureSchemaInitialized();
 
@@ -616,7 +627,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
       },
     };
     errorHandler(
-      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' }),
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' }),
       {} as never,
       mockRes as never,
       (() => {}) as never,

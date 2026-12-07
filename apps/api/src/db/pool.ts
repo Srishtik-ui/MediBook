@@ -1,65 +1,51 @@
 import { attachDatabasePool } from '@vercel/functions';
-import mysql, { type Pool, type PoolConnection, type PoolOptions } from 'mysql2/promise';
+import { Pool, type PoolClient, type PoolConfig, type QueryResultRow } from 'pg';
 import { env } from '../config/env.js';
+
+export type DbRow = QueryResultRow;
+
+export interface DbQueryClient {
+  query<T extends QueryResultRow = DbRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<{ rows: T[]; rowCount: number | null }>;
+}
 
 let poolInstance: Pool | null = null;
 
-export function buildMysqlConnectionConfig(databaseUrl: string): Pick<PoolOptions, 'uri' | 'ssl'> {
-  const config: Pick<PoolOptions, 'uri' | 'ssl'> = { uri: databaseUrl };
+export function buildPgPoolConfig(databaseUrl: string): PoolConfig {
+  const config: PoolConfig = {
+    connectionString: databaseUrl,
+    max: process.env.VERCEL === '1' ? 5 : 15,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  };
 
   try {
     const url = new URL(databaseUrl);
-    const sslMode = (
-      url.searchParams.get('sslmode') ??
-      url.searchParams.get('ssl-mode') ??
-      ''
-    ).toLowerCase();
-    const sslAccept = (url.searchParams.get('sslaccept') ?? '').toLowerCase();
-    const requiresTls =
+    const sslMode = (url.searchParams.get('sslmode') ?? '').toLowerCase();
+    const isRemoteHost = url.hostname !== 'localhost' && url.hostname !== '127.0.0.1';
+    if (
       sslMode === 'require' ||
-      sslMode === 'required' ||
-      sslMode === 'verify_ca' ||
-      sslMode === 'verify_identity' ||
-      sslAccept === 'strict';
-
-    if (!url.searchParams.has('ssl') && requiresTls) {
-      url.searchParams.delete('sslmode');
-      url.searchParams.delete('ssl-mode');
-      url.searchParams.delete('sslaccept');
-      config.uri = url.toString();
+      sslMode === 'verify-ca' ||
+      sslMode === 'verify-full' ||
+      (isRemoteHost && sslMode !== 'disable')
+    ) {
       config.ssl = { rejectUnauthorized: true };
     }
   } catch {
-    // Pass raw URI through to mysql2 if non-standard URL syntax is supplied
+    // Allow pg to parse non-standard connection strings directly
   }
 
   return config;
 }
 
-function buildPoolOptions(databaseUrl: string): PoolOptions {
-  return {
-    ...buildMysqlConnectionConfig(databaseUrl),
-    waitForConnections: true,
-    connectionLimit: process.env.VERCEL === '1' ? 5 : 15,
-    queueLimit: 0,
-    timezone: 'Z',
-    decimalNumbers: true,
-    namedPlaceholders: false,
-  };
-}
-
 export function createPool(databaseUrl = env.DATABASE_URL): Pool {
-  const pool = mysql.createPool(buildPoolOptions(databaseUrl));
+  const pool = new Pool(buildPgPoolConfig(databaseUrl));
 
   if (process.env.VERCEL === '1') {
-    // mysql2/promise wraps the callback Pool inside `.pool`, which @vercel/functions expects
-    const rawPool = (pool as unknown as { pool?: unknown }).pool ?? pool;
-    attachDatabasePool(rawPool as Parameters<typeof attachDatabasePool>[0]);
+    attachDatabasePool(pool);
   }
-
-  pool.on('connection', (connection) => {
-    connection.query("SET time_zone = '+00:00'");
-  });
 
   return pool;
 }
@@ -79,24 +65,24 @@ export async function closePool(): Promise<void> {
 }
 
 export async function withTransaction<T>(
-  fn: (conn: PoolConnection) => Promise<T>,
+  fn: (client: PoolClient) => Promise<T>,
   pool: Pool = getPool(),
 ): Promise<T> {
-  const conn = await pool.getConnection();
+  const client = await pool.connect();
   try {
-    await conn.query("SET time_zone = '+00:00'");
-    await conn.beginTransaction();
-    const result = await fn(conn);
-    await conn.commit();
+    await client.query("SET TIME ZONE 'UTC'");
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
     return result;
   } catch (err) {
     try {
-      await conn.rollback();
+      await client.query('ROLLBACK');
     } catch {
       // Ignore rollback errors after original failure
     }
     throw err;
   } finally {
-    conn.release();
+    client.release();
   }
 }

@@ -1,7 +1,6 @@
 import crypto from 'node:crypto';
-import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import { env } from '../../config/env.js';
-import { getPool, withTransaction } from '../../db/pool.js';
+import { getPool, withTransaction, type DbQueryClient } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
 import {
   addClinicDays,
@@ -22,24 +21,24 @@ export type AppointmentStatus =
   | 'COMPLETED'
   | 'NO_SHOW';
 
-interface AppointmentViewRow extends RowDataPacket {
-  id: number;
-  patient_id: number;
+interface AppointmentViewRow {
+  id: number | string;
+  patient_id: number | string;
   patient_name: string;
   patient_email: string;
   patient_phone: string | null;
-  doctor_id: number;
+  doctor_id: number | string;
   doctor_name: string;
   specialty_name: string;
   consultation_room: string;
-  slot_id: number;
+  slot_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
   status: AppointmentStatus;
   reason: string;
   cancellation_reason: string | null;
-  rescheduled_to_appointment_id: number | null;
-  rescheduled_from_appointment_id: number | null;
+  rescheduled_to_appointment_id: number | string | null;
+  rescheduled_from_appointment_id: number | string | null;
   created_at: Date | string;
 }
 
@@ -97,8 +96,8 @@ function mapAppointmentRow(r: AppointmentViewRow): AppointmentDto {
   };
 }
 
-async function fetchAppointmentDto(conn: PoolConnection, appointmentId: number): Promise<AppointmentDto> {
-  const [rows] = await conn.query<AppointmentViewRow[]>(
+async function fetchAppointmentDto(client: DbQueryClient, appointmentId: number): Promise<AppointmentDto> {
+  const { rows } = await client.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
             s.name AS specialty_name, dp.consultation_room, a.slot_id,
@@ -109,7 +108,7 @@ async function fetchAppointmentDto(conn: PoolConnection, appointmentId: number):
      JOIN doctor_profiles dp ON dp.id = a.doctor_id
      JOIN users du ON du.id = dp.user_id
      JOIN specialties s ON s.id = dp.specialty_id
-     WHERE a.id = ?
+     WHERE a.id = $1
      LIMIT 1`,
     [appointmentId],
   );
@@ -124,8 +123,8 @@ function hashRequestPayload(payload: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-interface BookingRequestRow extends RowDataPacket {
-  id: number;
+interface BookingRequestRow {
+  id: number | string;
   request_hash: string;
   status: 'IN_PROGRESS' | 'COMMITTED';
   response_status: number | null;
@@ -133,22 +132,23 @@ interface BookingRequestRow extends RowDataPacket {
 }
 
 async function acquireIdempotencyLock(
-  conn: PoolConnection,
+  client: DbQueryClient,
   patientId: number,
   operation: 'BOOK' | 'RESCHEDULE',
   idempotencyKey: string,
   requestHash: string,
 ): Promise<{ replay: { status: number; body: unknown } | null; bookingRequestId: number }> {
-  await conn.query(
-    `INSERT IGNORE INTO booking_requests (patient_id, operation, idempotency_key, request_hash, status)
-     VALUES (?, ?, ?, ?, 'IN_PROGRESS')`,
+  await client.query(
+    `INSERT INTO booking_requests (patient_id, operation, idempotency_key, request_hash, status)
+     VALUES ($1, $2, $3, $4, 'IN_PROGRESS')
+     ON CONFLICT (patient_id, operation, idempotency_key) DO NOTHING`,
     [patientId, operation, idempotencyKey, requestHash],
   );
 
-  const [rows] = await conn.query<BookingRequestRow[]>(
+  const { rows } = await client.query<BookingRequestRow>(
     `SELECT id, request_hash, status, response_status, response_body_json
      FROM booking_requests
-     WHERE patient_id = ? AND operation = ? AND idempotency_key = ?
+     WHERE patient_id = $1 AND operation = $2 AND idempotency_key = $3
      LIMIT 1
      FOR UPDATE`,
     [patientId, operation, idempotencyKey],
@@ -177,17 +177,17 @@ async function acquireIdempotencyLock(
   return { replay: null, bookingRequestId: Number(row.id) };
 }
 
-interface SlotLockRow extends RowDataPacket {
-  id: number;
-  doctor_id: number;
+interface SlotLockRow {
+  id: number | string;
+  doctor_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
   is_open: number;
-  active_appointment_id: number | null;
+  active_appointment_id: number | string | null;
 }
 
-interface DoctorLockRow extends RowDataPacket {
-  id: number;
+interface DoctorLockRow {
+  id: number | string;
   is_bookable: number;
   consultation_room: string;
   doctor_name: string;
@@ -206,9 +206,9 @@ export async function bookAppointment(input: {
   };
   const requestHash = hashRequestPayload(canonicalPayload);
 
-  const { enqueued, ...response } = await withTransaction(async (conn) => {
+  const { enqueued, ...response } = await withTransaction(async (client) => {
     const { replay, bookingRequestId } = await acquireIdempotencyLock(
-      conn,
+      client,
       input.patientId,
       'BOOK',
       input.idempotencyKey,
@@ -224,8 +224,8 @@ export async function bookAppointment(input: {
     }
 
     // Determine doctor_id for consistent lock order: doctor_profiles (FOR SHARE) -> appointment_slots (FOR UPDATE)
-    const [slotLookup] = await conn.query<RowDataPacket[]>(
-      'SELECT doctor_id FROM appointment_slots WHERE id = ? LIMIT 1',
+    const { rows: slotLookup } = await client.query<{ doctor_id: string }>(
+      'SELECT doctor_id FROM appointment_slots WHERE id = $1 LIMIT 1',
       [input.slotId],
     );
     const targetDoctorId = slotLookup[0]?.doctor_id ? Number(slotLookup[0].doctor_id) : null;
@@ -233,14 +233,14 @@ export async function bookAppointment(input: {
       throw new AppError(404, 'SLOT_NOT_FOUND', 'Appointment slot not found');
     }
 
-    const [docRows] = await conn.query<DoctorLockRow[]>(
+    const { rows: docRows } = await client.query<DoctorLockRow>(
       `SELECT dp.id, dp.is_bookable, dp.consultation_room, u.full_name AS doctor_name, s.name AS specialty_name
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        JOIN specialties s ON s.id = dp.specialty_id
-       WHERE dp.id = ? AND u.is_active = 1
+       WHERE dp.id = $1 AND u.is_active = 1
        LIMIT 1
-       FOR SHARE`,
+       FOR SHARE OF dp`,
       [targetDoctorId],
     );
     const doctor = docRows[0];
@@ -248,10 +248,10 @@ export async function bookAppointment(input: {
       throw new AppError(409, 'SLOT_UNAVAILABLE', 'Doctor is not currently accepting bookings');
     }
 
-    const [slotRows] = await conn.query<SlotLockRow[]>(
+    const { rows: slotRows } = await client.query<SlotLockRow>(
       `SELECT id, doctor_id, starts_at_utc, ends_at_utc, is_open, active_appointment_id
        FROM appointment_slots
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1
        FOR UPDATE`,
       [input.slotId],
@@ -266,9 +266,10 @@ export async function bookAppointment(input: {
       throw new AppError(409, 'SLOT_UNAVAILABLE', 'Selected time slot is no longer available');
     }
 
-    const [apptRes] = await conn.query<ResultSetHeader>(
+    const { rows: apptRows } = await client.query<{ id: string }>(
       `INSERT INTO appointments (patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason)
-       VALUES (?, ?, ?, ?, ?, 'CONFIRMED', ?)`,
+       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6)
+       RETURNING id`,
       [
         input.patientId,
         targetDoctorId,
@@ -278,21 +279,21 @@ export async function bookAppointment(input: {
         canonicalPayload.reason,
       ],
     );
-    const appointmentId = Number(apptRes.insertId);
+    const appointmentId = Number(apptRows[0]!.id);
 
-    await conn.query(
-      'UPDATE appointment_slots SET active_appointment_id = ? WHERE id = ? AND active_appointment_id IS NULL',
+    await client.query(
+      'UPDATE appointment_slots SET active_appointment_id = $1 WHERE id = $2 AND active_appointment_id IS NULL',
       [appointmentId, slot.id],
     );
 
-    await conn.query(
+    await client.query(
       `INSERT INTO appointment_events (appointment_id, actor_user_id, event_type, metadata_json)
-       VALUES (?, ?, 'BOOKED', ?)`,
-      [appointmentId, input.patientId, JSON.stringify({ slotId: slot.id })],
+       VALUES ($1, $2, 'BOOKED', $3::jsonb)`,
+      [appointmentId, input.patientId, JSON.stringify({ slotId: Number(slot.id) })],
     );
 
-    const [patientRows] = await conn.query<RowDataPacket[]>(
-      'SELECT email, full_name FROM users WHERE id = ? LIMIT 1',
+    const { rows: patientRows } = await client.query<{ email: string; full_name: string }>(
+      'SELECT email, full_name FROM users WHERE id = $1 LIMIT 1',
       [input.patientId],
     );
     const patientEmail = String(patientRows[0]?.email ?? '').trim();
@@ -304,9 +305,9 @@ export async function bookAppointment(input: {
     const publicAppBaseUrl = env.APP_ORIGIN.replace(/\/+$/, '');
     const myAppointmentsUrl = `${publicAppBaseUrl}/patient`;
 
-    await conn.query(
+    await client.query(
       `INSERT INTO email_outbox (template, recipient_email, subject, payload_json, max_attempts)
-       VALUES ('APPOINTMENT_CONFIRMED', ?, ?, ?, ?)`,
+       VALUES ('APPOINTMENT_CONFIRMED', $1, $2, $3::jsonb, $4)`,
       [
         patientEmail,
         'Appointment confirmed | MediBook',
@@ -322,13 +323,13 @@ export async function bookAppointment(input: {
       ],
     );
 
-    const appointment = await fetchAppointmentDto(conn, appointmentId);
+    const appointment = await fetchAppointmentDto(client, appointmentId);
     const responseBody = { appointment };
 
-    await conn.query(
+    await client.query(
       `UPDATE booking_requests
-       SET status = 'COMMITTED', response_status = 201, response_body_json = ?, appointment_id = ?
-       WHERE id = ?`,
+       SET status = 'COMMITTED', response_status = 201, response_body_json = $1::jsonb, appointment_id = $2, updated_at = NOW()
+       WHERE id = $3`,
       [JSON.stringify(responseBody), appointmentId, bookingRequestId],
     );
 
@@ -341,11 +342,11 @@ export async function bookAppointment(input: {
   return response;
 }
 
-interface AppointmentLockRow extends RowDataPacket {
-  id: number;
-  patient_id: number;
-  doctor_id: number;
-  slot_id: number;
+interface AppointmentLockRow {
+  id: number | string;
+  patient_id: number | string;
+  doctor_id: number | string;
+  slot_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
   status: AppointmentStatus;
@@ -366,9 +367,9 @@ export async function rescheduleAppointment(input: {
   };
   const requestHash = hashRequestPayload(canonicalPayload);
 
-  const { enqueued, ...response } = await withTransaction(async (conn) => {
+  const { enqueued, ...response } = await withTransaction(async (client) => {
     const { replay, bookingRequestId } = await acquireIdempotencyLock(
-      conn,
+      client,
       input.patientId,
       'RESCHEDULE',
       input.idempotencyKey,
@@ -383,10 +384,10 @@ export async function rescheduleAppointment(input: {
       };
     }
 
-    const [apptLookup] = await conn.query<AppointmentLockRow[]>(
+    const { rows: apptLookup } = await client.query<AppointmentLockRow>(
       `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason
        FROM appointments
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1`,
       [input.appointmentId],
     );
@@ -404,8 +405,8 @@ export async function rescheduleAppointment(input: {
       throw new AppError(400, 'SAME_SLOT', 'Please choose a different time slot');
     }
 
-    const [newSlotLookup] = await conn.query<RowDataPacket[]>(
-      'SELECT doctor_id FROM appointment_slots WHERE id = ? LIMIT 1',
+    const { rows: newSlotLookup } = await client.query<{ doctor_id: string }>(
+      'SELECT doctor_id FROM appointment_slots WHERE id = $1 LIMIT 1',
       [input.newSlotId],
     );
     if (newSlotLookup.length === 0) {
@@ -416,14 +417,14 @@ export async function rescheduleAppointment(input: {
 
     // Lock doctor_profiles in ascending doctor_id order (FOR SHARE)
     const doctorIds = Array.from(new Set([oldDoctorId, newDoctorId])).sort((a, b) => a - b);
-    const [docRows] = await conn.query<DoctorLockRow[]>(
+    const { rows: docRows } = await client.query<DoctorLockRow>(
       `SELECT dp.id, dp.is_bookable, dp.consultation_room, u.full_name AS doctor_name, s.name AS specialty_name
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        JOIN specialties s ON s.id = dp.specialty_id
-       WHERE dp.id IN (?)
+       WHERE dp.id = ANY($1::bigint[])
        ORDER BY dp.id ASC
-       FOR SHARE`,
+       FOR SHARE OF dp`,
       [doctorIds],
     );
     const targetDoctor = docRows.find((d) => Number(d.id) === newDoctorId);
@@ -434,10 +435,10 @@ export async function rescheduleAppointment(input: {
     // Lock old and new slots in ascending ID order
     const oldSlotId = Number(existingAppt.slot_id);
     const slotIds = [oldSlotId, input.newSlotId].sort((a, b) => a - b);
-    const [lockedSlots] = await conn.query<SlotLockRow[]>(
+    const { rows: lockedSlots } = await client.query<SlotLockRow>(
       `SELECT id, doctor_id, starts_at_utc, ends_at_utc, is_open, active_appointment_id
        FROM appointment_slots
-       WHERE id IN (?, ?)
+       WHERE id IN ($1, $2)
        ORDER BY id ASC
        FOR UPDATE`,
       [slotIds[0], slotIds[1]],
@@ -451,10 +452,10 @@ export async function rescheduleAppointment(input: {
     }
 
     // Re-lock and verify existing appointment
-    const [recheckedAppts] = await conn.query<AppointmentLockRow[]>(
+    const { rows: recheckedAppts } = await client.query<AppointmentLockRow>(
       `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason
        FROM appointments
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1
        FOR UPDATE`,
       [input.appointmentId],
@@ -470,12 +471,13 @@ export async function rescheduleAppointment(input: {
     }
 
     const effectiveReason = canonicalPayload.reason ?? lockedOldAppt.reason;
-    const [newApptRes] = await conn.query<ResultSetHeader>(
+    const { rows: newApptRows } = await client.query<{ id: string }>(
       `INSERT INTO appointments (
          patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc,
          status, reason, rescheduled_from_appointment_id
        )
-       VALUES (?, ?, ?, ?, ?, 'CONFIRMED', ?, ?)`,
+       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7)
+       RETURNING id`,
       [
         input.patientId,
         newDoctorId,
@@ -486,48 +488,48 @@ export async function rescheduleAppointment(input: {
         lockedOldAppt.id,
       ],
     );
-    const newAppointmentId = Number(newApptRes.insertId);
+    const newAppointmentId = Number(newApptRows[0]!.id);
 
-    await conn.query(
+    await client.query(
       `UPDATE appointments
-       SET status = 'RESCHEDULED', rescheduled_to_appointment_id = ?
-       WHERE id = ? AND status = 'CONFIRMED'`,
+       SET status = 'RESCHEDULED', rescheduled_to_appointment_id = $1, updated_at = NOW()
+       WHERE id = $2 AND status = 'CONFIRMED'`,
       [newAppointmentId, lockedOldAppt.id],
     );
 
     // Release old slot only if it still points to the old appointment
-    await conn.query(
-      'UPDATE appointment_slots SET active_appointment_id = NULL WHERE id = ? AND active_appointment_id = ?',
+    await client.query(
+      'UPDATE appointment_slots SET active_appointment_id = NULL, updated_at = NOW() WHERE id = $1 AND active_appointment_id = $2',
       [oldSlot.id, lockedOldAppt.id],
     );
-    await conn.query(
-      'UPDATE appointment_slots SET active_appointment_id = ? WHERE id = ? AND active_appointment_id IS NULL',
+    await client.query(
+      'UPDATE appointment_slots SET active_appointment_id = $1, updated_at = NOW() WHERE id = $2 AND active_appointment_id IS NULL',
       [newAppointmentId, newSlot.id],
     );
 
-    await conn.query(
+    await client.query(
       `INSERT INTO appointment_events (appointment_id, actor_user_id, event_type, metadata_json)
-       VALUES (?, ?, 'RESCHEDULED', ?), (?, ?, 'BOOKED', ?)`,
+       VALUES ($1, $2, 'RESCHEDULED', $3::jsonb), ($4, $5, 'BOOKED', $6::jsonb)`,
       [
         lockedOldAppt.id,
         input.patientId,
-        JSON.stringify({ replacedByAppointmentId: newAppointmentId, newSlotId: newSlot.id }),
+        JSON.stringify({ replacedByAppointmentId: newAppointmentId, newSlotId: Number(newSlot.id) }),
         newAppointmentId,
         input.patientId,
-        JSON.stringify({ rescheduledFromAppointmentId: lockedOldAppt.id, slotId: newSlot.id }),
+        JSON.stringify({ rescheduledFromAppointmentId: Number(lockedOldAppt.id), slotId: Number(newSlot.id) }),
       ],
     );
 
-    const [patientRows] = await conn.query<RowDataPacket[]>(
-      'SELECT email, full_name FROM users WHERE id = ? LIMIT 1',
+    const { rows: patientRows } = await client.query<{ email: string; full_name: string }>(
+      'SELECT email, full_name FROM users WHERE id = $1 LIMIT 1',
       [input.patientId],
     );
     const patientEmail = String(patientRows[0]?.email ?? '');
     const patientName = String(patientRows[0]?.full_name ?? '');
 
-    await conn.query(
+    await client.query(
       `INSERT INTO email_outbox (template, recipient_email, subject, payload_json, max_attempts)
-       VALUES ('APPOINTMENT_RESCHEDULED', ?, ?, ?, ?)`,
+       VALUES ('APPOINTMENT_RESCHEDULED', $1, $2, $3::jsonb, $4)`,
       [
         patientEmail,
         `Appointment Rescheduled with ${targetDoctor.doctor_name} (${formatClinicDateTime(newStartsAt)})`,
@@ -545,13 +547,13 @@ export async function rescheduleAppointment(input: {
       ],
     );
 
-    const appointment = await fetchAppointmentDto(conn, newAppointmentId);
+    const appointment = await fetchAppointmentDto(client, newAppointmentId);
     const responseBody = { appointment };
 
-    await conn.query(
+    await client.query(
       `UPDATE booking_requests
-       SET status = 'COMMITTED', response_status = 200, response_body_json = ?, appointment_id = ?
-       WHERE id = ?`,
+       SET status = 'COMMITTED', response_status = 200, response_body_json = $1::jsonb, appointment_id = $2, updated_at = NOW()
+       WHERE id = $3`,
       [JSON.stringify(responseBody), newAppointmentId, bookingRequestId],
     );
 
@@ -569,10 +571,10 @@ export async function cancelAppointment(input: {
   actor: AuthUser;
   reason?: string;
 }): Promise<AppointmentDto> {
-  const dto = await withTransaction(async (conn) => {
+  const dto = await withTransaction(async (client) => {
     // Read slot_id non-locking first to preserve consistent lock order: appointment_slots -> appointments
-    const [lookupRows] = await conn.query<RowDataPacket[]>(
-      'SELECT slot_id FROM appointments WHERE id = ? LIMIT 1',
+    const { rows: lookupRows } = await client.query<{ slot_id: string }>(
+      'SELECT slot_id FROM appointments WHERE id = $1 LIMIT 1',
       [input.appointmentId],
     );
     const slotId = lookupRows[0]?.slot_id ? Number(lookupRows[0].slot_id) : null;
@@ -580,15 +582,15 @@ export async function cancelAppointment(input: {
       throw new AppError(404, 'APPOINTMENT_NOT_FOUND', 'Appointment not found');
     }
 
-    await conn.query(
-      'SELECT id FROM appointment_slots WHERE id = ? LIMIT 1 FOR UPDATE',
+    await client.query(
+      'SELECT id FROM appointment_slots WHERE id = $1 LIMIT 1 FOR UPDATE',
       [slotId],
     );
 
-    const [rows] = await conn.query<AppointmentLockRow[]>(
+    const { rows } = await client.query<AppointmentLockRow>(
       `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason
        FROM appointments
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1
        FOR UPDATE`,
       [input.appointmentId],
@@ -607,7 +609,7 @@ export async function cancelAppointment(input: {
 
     // Idempotent if already cancelled — never touches the slot
     if (appt.status === 'CANCELLED') {
-      return fetchAppointmentDto(conn, appt.id);
+      return fetchAppointmentDto(client, Number(appt.id));
     }
 
     if (appt.status !== 'CONFIRMED') {
@@ -620,39 +622,40 @@ export async function cancelAppointment(input: {
 
     const cancelReason = input.reason?.trim() || null;
 
-    await conn.query(
+    await client.query(
       `UPDATE appointments
        SET status = 'CANCELLED',
-           cancellation_reason = ?,
-           cancelled_by_user_id = ?,
-           cancelled_at_utc = NOW(3)
-       WHERE id = ? AND status = 'CONFIRMED'`,
+           cancellation_reason = $1,
+           cancelled_by_user_id = $2,
+           cancelled_at_utc = NOW(),
+           updated_at = NOW()
+       WHERE id = $3 AND status = 'CONFIRMED'`,
       [cancelReason, input.actor.userId, appt.id],
     );
 
     // Release slot ONLY if it is still occupied by this exact appointment
-    await conn.query(
-      'UPDATE appointment_slots SET active_appointment_id = NULL WHERE id = ? AND active_appointment_id = ?',
+    await client.query(
+      'UPDATE appointment_slots SET active_appointment_id = NULL, updated_at = NOW() WHERE id = $1 AND active_appointment_id = $2',
       [appt.slot_id, appt.id],
     );
 
-    await conn.query(
+    await client.query(
       `INSERT INTO appointment_events (appointment_id, actor_user_id, event_type, metadata_json)
-       VALUES (?, ?, 'CANCELLED', ?)`,
+       VALUES ($1, $2, 'CANCELLED', $3::jsonb)`,
       [appt.id, input.actor.userId, JSON.stringify({ reason: cancelReason })],
     );
 
-    const dto = await fetchAppointmentDto(conn, appt.id);
+    const dto = await fetchAppointmentDto(client, Number(appt.id));
 
-    const [patientRows] = await conn.query<RowDataPacket[]>(
-      'SELECT email FROM users WHERE id = ? LIMIT 1',
+    const { rows: patientRows } = await client.query<{ email: string }>(
+      'SELECT email FROM users WHERE id = $1 LIMIT 1',
       [appt.patient_id],
     );
     const patientEmail = String(patientRows[0]?.email ?? '');
 
-    await conn.query(
+    await client.query(
       `INSERT INTO email_outbox (template, recipient_email, subject, payload_json, max_attempts)
-       VALUES ('APPOINTMENT_CANCELLED', ?, ?, ?, ?)`,
+       VALUES ('APPOINTMENT_CANCELLED', $1, $2, $3::jsonb, $4)`,
       [
         patientEmail,
         `Appointment Cancelled (${formatClinicDateTime(toUtcDate(appt.starts_at_utc))})`,
@@ -676,7 +679,7 @@ export async function cancelAppointment(input: {
 
 export async function listPatientAppointments(patientId: number): Promise<AppointmentDto[]> {
   const pool = getPool();
-  const [rows] = await pool.query<AppointmentViewRow[]>(
+  const { rows } = await pool.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
             s.name AS specialty_name, dp.consultation_room, a.slot_id,
@@ -687,7 +690,7 @@ export async function listPatientAppointments(patientId: number): Promise<Appoin
      JOIN doctor_profiles dp ON dp.id = a.doctor_id
      JOIN users du ON du.id = dp.user_id
      JOIN specialties s ON s.id = dp.specialty_id
-     WHERE a.patient_id = ?
+     WHERE a.patient_id = $1
      ORDER BY a.starts_at_utc DESC`,
     [patientId],
   );
@@ -699,7 +702,7 @@ export async function listDoctorAgenda(doctorId: number, localDate: string): Pro
   const startUtc = clinicLocalToUtc(localDate, '00:00:00');
   const endUtc = clinicLocalToUtc(addClinicDays(localDate, 1), '00:00:00');
 
-  const [rows] = await pool.query<AppointmentViewRow[]>(
+  const { rows } = await pool.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
             s.name AS specialty_name, dp.consultation_room, a.slot_id,
@@ -710,9 +713,9 @@ export async function listDoctorAgenda(doctorId: number, localDate: string): Pro
      JOIN doctor_profiles dp ON dp.id = a.doctor_id
      JOIN users du ON du.id = dp.user_id
      JOIN specialties s ON s.id = dp.specialty_id
-     WHERE a.doctor_id = ?
-       AND a.starts_at_utc >= ?
-       AND a.starts_at_utc < ?
+     WHERE a.doctor_id = $1
+       AND a.starts_at_utc >= $2
+       AND a.starts_at_utc < $3
      ORDER BY a.starts_at_utc ASC`,
     [doctorId, toMysqlUtc(startUtc), toMysqlUtc(endUtc)],
   );
@@ -725,11 +728,11 @@ export async function markAppointmentOutcome(input: {
   actorUserId: number;
   outcome: 'COMPLETED' | 'NO_SHOW';
 }): Promise<AppointmentDto> {
-  return withTransaction(async (conn) => {
-    const [rows] = await conn.query<AppointmentLockRow[]>(
+  return withTransaction(async (client) => {
+    const { rows } = await client.query<AppointmentLockRow>(
       `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason
        FROM appointments
-       WHERE id = ?
+       WHERE id = $1
        LIMIT 1
        FOR UPDATE`,
       [input.appointmentId],
@@ -759,19 +762,19 @@ export async function markAppointmentOutcome(input: {
       );
     }
 
-    await conn.query(
+    await client.query(
       `UPDATE appointments
-       SET status = ?, completed_at_utc = NOW(3)
-       WHERE id = ? AND status = 'CONFIRMED'`,
+       SET status = $1, completed_at_utc = NOW(), updated_at = NOW()
+       WHERE id = $2 AND status = 'CONFIRMED'`,
       [input.outcome, appt.id],
     );
 
-    await conn.query(
+    await client.query(
       `INSERT INTO appointment_events (appointment_id, actor_user_id, event_type, metadata_json)
-       VALUES (?, ?, ?, ?)`,
+       VALUES ($1, $2, $3, $4::jsonb)`,
       [appt.id, input.actorUserId, input.outcome, JSON.stringify({ markedByDoctorId: input.doctorId })],
     );
 
-    return fetchAppointmentDto(conn, appt.id);
+    return fetchAppointmentDto(client, Number(appt.id));
   });
 }

@@ -1,4 +1,4 @@
-import type { PoolConnection, Pool } from 'mysql2/promise';
+import type { DbQueryClient } from './pool.js';
 
 export const DEFAULT_SPECIALTIES = [
   { name: 'General Medicine', slug: 'general-medicine' },
@@ -8,10 +8,12 @@ export const DEFAULT_SPECIALTIES = [
   { name: 'Orthopedics', slug: 'orthopedics' },
 ] as const;
 
-export async function ensureDefaultSpecialties(db: Pool | PoolConnection): Promise<void> {
+export async function ensureDefaultSpecialties(db: DbQueryClient): Promise<void> {
   for (const spec of DEFAULT_SPECIALTIES) {
     await db.query(
-      'INSERT INTO specialties (name, slug) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)',
+      `INSERT INTO specialties (name, slug)
+       VALUES ($1, $2)
+       ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name`,
       [spec.name, spec.slug],
     );
   }

@@ -11,17 +11,17 @@ jobs:
     runs-on: ubuntu-latest
 
     services:
-      mysql:
-        image: mysql:8.4.4
+      postgres:
+        image: postgres:16-alpine
         env:
-          MYSQL_ROOT_PASSWORD: ci_root_password
-          MYSQL_DATABASE: medibook_test
-          MYSQL_USER: medibook
-          MYSQL_PASSWORD: medibook_password
+          POSTGRES_DB: medibook_test
+          POSTGRES_USER: medibook
+          POSTGRES_PASSWORD: medibook_password
+          TZ: UTC
         ports:
-          - 3306:3306
+          - 5432:5432
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -u root -pci_root_password --silent"
+          --health-cmd="pg_isready -U medibook -d medibook_test"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
@@ -37,7 +37,7 @@ jobs:
       PORT: 4000
       APP_ORIGIN: http://localhost:5173
       API_BASE_URL: http://localhost:4000
-      DATABASE_URL: mysql://medibook:medibook_password@127.0.0.1:3306/medibook_test?allowPublicKeyRetrieval=true
+      DATABASE_URL: postgresql://medibook:medibook_password@127.0.0.1:5432/medibook_test
       JWT_ACCESS_SECRET: ci-test-access-secret-minimum-32-characters
       JWT_ACCESS_TTL_SECONDS: 900
       REFRESH_TOKEN_SECRET: ci-test-refresh-secret-minimum-32-characters
@@ -86,7 +86,7 @@ jobs:
             -e NODE_ENV=production \
             -e PORT=4000 \
             -e APP_ORIGIN=http://localhost:5173 \
-            -e DATABASE_URL=mysql://medibook:medibook_password@127.0.0.1:3306/medibook_test?allowPublicKeyRetrieval=true \
+            -e DATABASE_URL=postgresql://medibook:medibook_password@127.0.0.1:5432/medibook_test \
             -e JWT_ACCESS_SECRET=ci-test-access-secret-minimum-32-characters \
             -e REFRESH_TOKEN_SECRET=ci-test-refresh-secret-minimum-32-characters \
             -e COOKIE_SECURE=false \

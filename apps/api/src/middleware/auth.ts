@@ -1,6 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import type { RowDataPacket } from 'mysql2/promise';
 import { env } from '../config/env.js';
 import { getPool } from '../db/pool.js';
 import { AppError } from '../lib/errors.js';
@@ -73,10 +72,10 @@ export function verifyAccessToken(token: string): AuthUser {
   }
 }
 
-interface ActiveSessionRow extends RowDataPacket {
+interface ActiveSessionRow {
   role: UserRole;
   is_active: number;
-  doctor_id: number | null;
+  doctor_id: string | number | null;
   expires_at: Date | string;
   revoked_at: Date | string | null;
 }
@@ -100,16 +99,16 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
   const pool = getPool();
   pool
-    .query<ActiveSessionRow[]>(
+    .query<ActiveSessionRow>(
       `SELECT u.role, u.is_active, dp.id AS doctor_id, rs.expires_at, rs.revoked_at
        FROM users u
-       JOIN refresh_sessions rs ON rs.id = ? AND rs.user_id = u.id
+       JOIN refresh_sessions rs ON rs.id = $1 AND rs.user_id = u.id
        LEFT JOIN doctor_profiles dp ON dp.user_id = u.id
-       WHERE u.id = ?
+       WHERE u.id = $2
        LIMIT 1`,
       [claims.sessionId, claims.userId],
     )
-    .then(([rows]) => {
+    .then(({ rows }) => {
       const row = rows[0];
       if (
         !row ||

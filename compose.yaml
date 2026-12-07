@@ -1,20 +1,19 @@
 services:
-  mysql:
-    image: mysql:8.4.4
-    container_name: medibook-mysql
+  postgres:
+    image: postgres:16-alpine
+    container_name: medibook-postgres
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: medibook_root_password
-      MYSQL_DATABASE: medibook
-      MYSQL_USER: medibook
-      MYSQL_PASSWORD: medibook_password
+      POSTGRES_DB: medibook
+      POSTGRES_USER: medibook
+      POSTGRES_PASSWORD: medibook_password
+      TZ: UTC
     ports:
-      - "3306:3306"
-    command: --default-time-zone=+00:00 --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+      - "5433:5432"
     volumes:
-      - mysql_data:/var/lib/mysql
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "pg_isready -U medibook -d medibook"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -33,4 +32,4 @@ services:
       retries: 10
 
 volumes:
-  mysql_data:
+  postgres_data:

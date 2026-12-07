@@ -36,9 +36,9 @@ export async function vercelApiHandler(req: IncomingMessage, res: ServerResponse
     try {
       await ensureSchemaInitialized();
     } catch (err) {
-      const mysqlErr = err as { code?: string; message?: string };
+      const dbErr = err as { code?: string; message?: string };
       logger.error('Database initialization failed during request', {
-        code: mysqlErr?.code,
+        code: dbErr?.code,
         error: err instanceof Error ? err.message : String(err),
       });
       if (normalizedPath !== '/api/v1/health/ready') {

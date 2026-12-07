@@ -50,6 +50,24 @@ const PLACEHOLDER_SECRETS = new Set([
 export function loadEnv(): AppEnv {
   const runtimeEnv: NodeJS.ProcessEnv = { ...process.env };
 
+  // Prefer Vercel Marketplace Postgres variables (e.g. Neon) over stale or legacy URLs
+  const preferredPostgresUrl =
+    runtimeEnv.POSTGRES_URL ||
+    runtimeEnv.DATABASE_URL_POOLED ||
+    runtimeEnv.POSTGRES_PRISMA_URL ||
+    runtimeEnv.POSTGRES_URL_NON_POOLING ||
+    runtimeEnv.DATABASE_URL_UNPOOLED;
+
+  const currentDbUrl = runtimeEnv.DATABASE_URL ?? '';
+  const isLocalOrMySql =
+    !currentDbUrl ||
+    /^mysql:/i.test(currentDbUrl) ||
+    /\/\/[^/]*@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(currentDbUrl);
+
+  if (preferredPostgresUrl && (isLocalOrMySql || runtimeEnv.VERCEL === '1')) {
+    runtimeEnv.DATABASE_URL = preferredPostgresUrl;
+  }
+
   if (runtimeEnv.VERCEL === '1') {
     const inferredHost =
       runtimeEnv.VERCEL_ENV === 'production'

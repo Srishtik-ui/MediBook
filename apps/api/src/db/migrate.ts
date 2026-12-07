@@ -1,13 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import mysql from 'mysql2/promise';
+import { Client } from 'pg';
 import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
-import { buildMysqlConnectionConfig, getPool } from './pool.js';
+import { buildPgPoolConfig, getPool } from './pool.js';
 import { ensureDefaultSpecialties } from './specialties.js';
 
 export const REQUIRED_SCHEMA_VERSION = '001_initial_schema.sql';
+const SCHEMA_ADVISORY_LOCK_ID = 8421001;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationsDir = path.resolve(__dirname, '../../../../db/migrations');
@@ -15,23 +16,23 @@ const migrationsDir = path.resolve(__dirname, '../../../../db/migrations');
 let schemaReadyPromise: Promise<void> | null = null;
 
 export async function runMigrations(databaseUrl = env.DATABASE_URL): Promise<string[]> {
-  const conn = await mysql.createConnection({
-    ...buildMysqlConnectionConfig(databaseUrl),
-    multipleStatements: true,
-    timezone: 'Z',
+  const poolCfg = buildPgPoolConfig(databaseUrl);
+  const client = new Client({
+    connectionString: poolCfg.connectionString,
+    ssl: poolCfg.ssl,
   });
 
+  await client.connect();
   try {
-    await conn.query("SET time_zone = '+00:00'");
-    await conn.query(`
+    await client.query("SET TIME ZONE 'UTC'");
+    await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
-        version VARCHAR(100) NOT NULL,
-        applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-        PRIMARY KEY (version)
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+        version VARCHAR(100) PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
 
-    const [rows] = await conn.query<mysql.RowDataPacket[]>(
+    const { rows } = await client.query<{ version: string }>(
       'SELECT version FROM schema_migrations ORDER BY version ASC',
     );
     const applied = new Set(rows.map((r) => String(r.version)));
@@ -46,8 +47,15 @@ export async function runMigrations(databaseUrl = env.DATABASE_URL): Promise<str
         continue;
       }
       const sql = await fs.readFile(path.join(migrationsDir, file), 'utf8');
-      await conn.query(sql);
-      await conn.query('INSERT INTO schema_migrations (version) VALUES (?)', [file]);
+      await client.query('BEGIN');
+      try {
+        await client.query(sql);
+        await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [file]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
       newlyApplied.push(file);
       logger.info('Applied database migration', { version: file });
     }
@@ -58,7 +66,7 @@ export async function runMigrations(databaseUrl = env.DATABASE_URL): Promise<str
 
     return newlyApplied;
   } finally {
-    await conn.end();
+    await client.end();
   }
 }
 
@@ -73,34 +81,34 @@ export async function ensureSchemaInitialized(): Promise<void> {
       let hasRequiredSchema = false;
 
       try {
-        const [rows] = await pool.query<mysql.RowDataPacket[]>(
-          'SELECT version FROM schema_migrations WHERE version = ? LIMIT 1',
+        const { rows } = await pool.query<{ version: string }>(
+          'SELECT version FROM schema_migrations WHERE version = $1 LIMIT 1',
           [REQUIRED_SCHEMA_VERSION],
         );
         hasRequiredSchema = rows.length > 0;
       } catch (err) {
-        const mysqlErr = err as { code?: string };
-        if (mysqlErr?.code !== 'ER_NO_SUCH_TABLE') {
+        const pgErr = err as { code?: string };
+        if (pgErr?.code !== '42P01') {
           throw err;
         }
       }
 
       if (!hasRequiredSchema) {
-        const lockConn = await pool.getConnection();
+        const lockClient = await pool.connect();
         try {
-          await lockConn.query("SELECT GET_LOCK('medibook_schema_init', 15)");
+          await lockClient.query('SELECT pg_advisory_lock($1)', [SCHEMA_ADVISORY_LOCK_ID]);
           await runMigrations();
         } finally {
           try {
-            await lockConn.query("SELECT RELEASE_LOCK('medibook_schema_init')");
+            await lockClient.query('SELECT pg_advisory_unlock($1)', [SCHEMA_ADVISORY_LOCK_ID]);
           } catch {
             // Ignore unlock errors
           }
-          lockConn.release();
+          lockClient.release();
         }
       }
 
-      const [specCountRows] = await pool.query<mysql.RowDataPacket[]>(
+      const { rows: specCountRows } = await pool.query<{ cnt: string }>(
         'SELECT COUNT(*) AS cnt FROM specialties',
       );
       if (Number(specCountRows[0]?.cnt ?? 0) === 0) {
