@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, setAccessToken } from '../lib/api';
+import { apiFetch, refreshSession, setAccessToken } from '../lib/api';
 
 export type UserRole = 'PATIENT' | 'DOCTOR' | 'ADMIN';
 
@@ -31,16 +31,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/v1/auth/refresh', {
-          method: 'POST',
-          credentials: 'include',
-        });
-        if (res.ok) {
-          const data = (await res.json()) as { accessToken: string; user: User };
-          if (active) {
-            setAccessToken(data.accessToken);
-            setUser(data.user);
-          }
+        const session = await refreshSession<User>();
+        if (session && active) {
+          setAccessToken(session.accessToken);
+          setUser(session.user);
         }
       } catch {
         // Not signed in

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
+import { ensureSchemaInitialized } from './db/migrate.js';
 import { logger } from './lib/logger.js';
 import { refreshAllDoctorsSlots } from './modules/availability/slotGenerator.service.js';
 import { drainEmailOutboxOnce } from './workers/emailWorker.js';
@@ -18,7 +19,7 @@ function getApp() {
 /**
  * Restores the original `/api/v1/*` request path after a Vercel rewrite to `/api/index?__vpath=...`.
  */
-export function vercelApiHandler(req: IncomingMessage, res: ServerResponse) {
+export async function vercelApiHandler(req: IncomingMessage, res: ServerResponse) {
   const rawUrl = req.url || '/';
   const parsed = new URL(rawUrl, 'http://localhost');
 
@@ -28,6 +29,32 @@ export function vercelApiHandler(req: IncomingMessage, res: ServerResponse) {
     const cleanPath = vpath.replace(/^\/+/, '');
     const qs = parsed.searchParams.toString();
     req.url = `/api/v1${cleanPath ? `/${cleanPath}` : ''}${qs ? `?${qs}` : ''}`;
+  }
+
+  const normalizedPath = (req.url || '/').split('?')[0];
+  if (normalizedPath !== '/api/v1/health/live') {
+    try {
+      await ensureSchemaInitialized();
+    } catch (err) {
+      const mysqlErr = err as { code?: string; message?: string };
+      logger.error('Database initialization failed during request', {
+        code: mysqlErr?.code,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (normalizedPath !== '/api/v1/health/ready') {
+        res.statusCode = 503;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            error: {
+              code: 'DATABASE_UNAVAILABLE',
+              message: 'Database connection is not ready. Please try again shortly.',
+            },
+          }),
+        );
+        return;
+      }
+    }
   }
 
   return getApp()(req as Parameters<ReturnType<typeof createApp>>[0], res as Parameters<ReturnType<typeof createApp>>[1]);
@@ -65,6 +92,7 @@ export async function vercelCronHandler(req: IncomingMessage, res: ServerRespons
     return;
   }
 
+  await ensureSchemaInitialized();
   const emailSummary = await drainEmailOutboxOnce({ maxJobs: 25 });
   const doctorsProcessed = await refreshAllDoctorsSlots();
 

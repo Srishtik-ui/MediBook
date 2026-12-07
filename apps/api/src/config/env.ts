@@ -58,8 +58,15 @@ export function loadEnv(): AppEnv {
 
     if (inferredHost) {
       const vercelOrigin = `https://${inferredHost.replace(/^https?:\/\//, '')}`;
-      if (!runtimeEnv.APP_ORIGIN) runtimeEnv.APP_ORIGIN = vercelOrigin;
-      if (!runtimeEnv.API_BASE_URL) runtimeEnv.API_BASE_URL = vercelOrigin;
+      if (!runtimeEnv.APP_ORIGIN || /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(runtimeEnv.APP_ORIGIN)) {
+        runtimeEnv.APP_ORIGIN = vercelOrigin;
+      }
+      if (!runtimeEnv.API_BASE_URL || /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(runtimeEnv.API_BASE_URL)) {
+        runtimeEnv.API_BASE_URL = vercelOrigin;
+      }
+    }
+    if (!runtimeEnv.COOKIE_SECURE || runtimeEnv.COOKIE_SECURE === 'false' || runtimeEnv.COOKIE_SECURE === '0') {
+      runtimeEnv.COOKIE_SECURE = 'true';
     }
   }
 

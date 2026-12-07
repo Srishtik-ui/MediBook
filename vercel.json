@@ -5,7 +5,7 @@
   "outputDirectory": "apps/web/dist",
   "functions": {
     "api/*.mjs": {
-      "includeFiles": "{apps/api/dist/**,node_modules/argon2/prebuilds/**}"
+      "includeFiles": "{apps/api/dist/**,db/migrations/**,node_modules/argon2/prebuilds/**}"
     }
   },
   "headers": [

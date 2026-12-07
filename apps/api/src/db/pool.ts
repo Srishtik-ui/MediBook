@@ -4,9 +4,41 @@ import { env } from '../config/env.js';
 
 let poolInstance: Pool | null = null;
 
+export function buildMysqlConnectionConfig(databaseUrl: string): Pick<PoolOptions, 'uri' | 'ssl'> {
+  const config: Pick<PoolOptions, 'uri' | 'ssl'> = { uri: databaseUrl };
+
+  try {
+    const url = new URL(databaseUrl);
+    const sslMode = (
+      url.searchParams.get('sslmode') ??
+      url.searchParams.get('ssl-mode') ??
+      ''
+    ).toLowerCase();
+    const sslAccept = (url.searchParams.get('sslaccept') ?? '').toLowerCase();
+    const requiresTls =
+      sslMode === 'require' ||
+      sslMode === 'required' ||
+      sslMode === 'verify_ca' ||
+      sslMode === 'verify_identity' ||
+      sslAccept === 'strict';
+
+    if (!url.searchParams.has('ssl') && requiresTls) {
+      url.searchParams.delete('sslmode');
+      url.searchParams.delete('ssl-mode');
+      url.searchParams.delete('sslaccept');
+      config.uri = url.toString();
+      config.ssl = { rejectUnauthorized: true };
+    }
+  } catch {
+    // Pass raw URI through to mysql2 if non-standard URL syntax is supplied
+  }
+
+  return config;
+}
+
 function buildPoolOptions(databaseUrl: string): PoolOptions {
-  const options: PoolOptions = {
-    uri: databaseUrl,
+  return {
+    ...buildMysqlConnectionConfig(databaseUrl),
     waitForConnections: true,
     connectionLimit: process.env.VERCEL === '1' ? 5 : 15,
     queueLimit: 0,
@@ -14,28 +46,15 @@ function buildPoolOptions(databaseUrl: string): PoolOptions {
     decimalNumbers: true,
     namedPlaceholders: false,
   };
-
-  try {
-    const url = new URL(databaseUrl);
-    const sslMode = (url.searchParams.get('sslmode') ?? url.searchParams.get('ssl-mode') ?? '').toLowerCase();
-    if (!url.searchParams.has('ssl') && (sslMode === 'require' || sslMode === 'required' || sslMode === 'verify_ca' || sslMode === 'verify_identity')) {
-      url.searchParams.delete('sslmode');
-      url.searchParams.delete('ssl-mode');
-      options.uri = url.toString();
-      options.ssl = { rejectUnauthorized: true };
-    }
-  } catch {
-    // Pass raw URI through to mysql2 if non-standard URL syntax is supplied
-  }
-
-  return options;
 }
 
 export function createPool(databaseUrl = env.DATABASE_URL): Pool {
   const pool = mysql.createPool(buildPoolOptions(databaseUrl));
 
   if (process.env.VERCEL === '1') {
-    attachDatabasePool(pool);
+    // mysql2/promise wraps the callback Pool inside `.pool`, which @vercel/functions expects
+    const rawPool = (pool as unknown as { pool?: unknown }).pool ?? pool;
+    attachDatabasePool(rawPool as Parameters<typeof attachDatabasePool>[0]);
   }
 
   pool.on('connection', (connection) => {

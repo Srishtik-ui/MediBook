@@ -5,9 +5,10 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { env, loadEnv } from '../config/env.js';
-import { runMigrations } from '../db/migrate.js';
-import { closePool, getPool } from '../db/pool.js';
+import { ensureSchemaInitialized, runMigrations } from '../db/migrate.js';
+import { buildMysqlConnectionConfig, closePool, createPool, getPool } from '../db/pool.js';
 import { runSeed } from '../db/seed.js';
+import { errorHandler } from '../middleware/errorHandler.js';
 import { vercelApiHandler, vercelCronHandler } from '../vercelHandler.js';
 
 const app = createApp();
@@ -520,7 +521,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
 
   it('handles Vercel API rewrites, cron authentication, and Vercel origin inference', async () => {
     const apiServer = http.createServer((req, res) => {
-      vercelApiHandler(req, res);
+      void vercelApiHandler(req, res);
     });
 
     const rewrittenHealth = await request(apiServer).get('/api/index?__vpath=health/live');
@@ -566,13 +567,19 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     const prevVercelEnv = process.env.VERCEL_ENV;
     const prevProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL;
     const prevAppOrigin = process.env.APP_ORIGIN;
+    const prevCookieSecure = process.env.COOKIE_SECURE;
     try {
       process.env.VERCEL = '1';
       process.env.VERCEL_ENV = 'production';
       process.env.VERCEL_PROJECT_PRODUCTION_URL = 'medibook-clinic.vercel.app';
-      delete process.env.APP_ORIGIN;
+      process.env.APP_ORIGIN = 'http://localhost:5173';
+      process.env.COOKIE_SECURE = 'false';
       const inferred = loadEnv();
       expect(inferred.APP_ORIGIN).toBe('https://medibook-clinic.vercel.app');
+      expect(inferred.COOKIE_SECURE).toBe(true);
+
+      const vercelPool = createPool();
+      await vercelPool.end();
     } finally {
       if (prevVercel === undefined) delete process.env.VERCEL;
       else process.env.VERCEL = prevVercel;
@@ -582,6 +589,39 @@ describe('MediBook authorization, ownership, and session matrix', () => {
       else process.env.VERCEL_PROJECT_PRODUCTION_URL = prevProdUrl;
       if (prevAppOrigin === undefined) delete process.env.APP_ORIGIN;
       else process.env.APP_ORIGIN = prevAppOrigin;
+      if (prevCookieSecure === undefined) delete process.env.COOKIE_SECURE;
+      else process.env.COOKIE_SECURE = prevCookieSecure;
     }
+
+    // TLS normalization for cloud MySQL URLs and cold-start schema check
+    const tlsCfg = buildMysqlConnectionConfig(
+      'mysql://user:pass@cloud-db.example:4000/medibook?sslmode=require',
+    );
+    expect(tlsCfg.ssl).toEqual({ rejectUnauthorized: true });
+    expect(tlsCfg.uri).not.toContain('sslmode');
+
+    await ensureSchemaInitialized();
+
+    // Database unavailability maps safely to 503 without leaking SQL details
+    let statusCode = 0;
+    let payload: unknown = null;
+    const mockRes = {
+      status(code: number) {
+        statusCode = code;
+        return this;
+      },
+      json(body: unknown) {
+        payload = body;
+        return this;
+      },
+    };
+    errorHandler(
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' }),
+      {} as never,
+      mockRes as never,
+      (() => {}) as never,
+    );
+    expect(statusCode).toBe(503);
+    expect((payload as { error: { code: string } }).error.code).toBe('DATABASE_UNAVAILABLE');
   });
 });

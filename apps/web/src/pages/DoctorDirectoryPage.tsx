@@ -105,7 +105,9 @@ export function DoctorDirectoryPage() {
           role="alert"
           className="bg-white border border-[#FECACA] rounded-lg p-4 text-sm text-[#991B1B]"
         >
-          Failed to load doctors. Please try again.
+          {doctorsQuery.error instanceof Error && doctorsQuery.error.message
+            ? doctorsQuery.error.message
+            : 'Failed to load doctors. Please try again.'}
         </div>
       ) : doctorsQuery.data?.doctors.length === 0 ? (
         <div className="bg-white border border-[#E2E8F0] rounded-lg p-8 text-center">

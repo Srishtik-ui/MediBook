@@ -55,7 +55,32 @@ export function errorHandler(
     return;
   }
 
+  const dbUnavailableCodes = new Set([
+    'ECONNREFUSED',
+    'ETIMEDOUT',
+    'ENOTFOUND',
+    'EHOSTUNREACH',
+    'PROTOCOL_CONNECTION_LOST',
+    'ER_ACCESS_DENIED_ERROR',
+    'HANDSHAKE_SSL_ERROR',
+    'ER_NO_SUCH_TABLE',
+  ]);
+  if (mysqlErr?.code && dbUnavailableCodes.has(mysqlErr.code)) {
+    logger.error('Database unavailable during request', {
+      code: mysqlErr.code,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    res.status(503).json({
+      error: {
+        code: 'DATABASE_UNAVAILABLE',
+        message: 'Database connection is not ready. Please try again shortly.',
+      },
+    });
+    return;
+  }
+
   logger.error('Unhandled request error', {
+    code: mysqlErr?.code,
     error: err instanceof Error ? err.message : String(err),
   });
 

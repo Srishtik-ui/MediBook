@@ -11,8 +11,13 @@ export class ApiError extends Error {
   }
 }
 
+export interface RefreshedSession<U = unknown> {
+  accessToken: string;
+  user: U;
+}
+
 let inMemoryAccessToken: string | null = null;
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<RefreshedSession | null> | null = null;
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
@@ -22,7 +27,11 @@ export function getAccessToken(): string | null {
   return inMemoryAccessToken;
 }
 
-async function refreshAccessToken(): Promise<string | null> {
+/**
+ * Deduplicates concurrent /auth/refresh calls (including React StrictMode double-mounts)
+ * so refresh token rotation never triggers false reuse revocation.
+ */
+export async function refreshSession<U = unknown>(): Promise<RefreshedSession<U> | null> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       try {
@@ -34,9 +43,9 @@ async function refreshAccessToken(): Promise<string | null> {
           inMemoryAccessToken = null;
           return null;
         }
-        const data = (await res.json()) as { accessToken: string };
+        const data = (await res.json()) as RefreshedSession;
         inMemoryAccessToken = data.accessToken;
-        return data.accessToken;
+        return data;
       } catch {
         inMemoryAccessToken = null;
         return null;
@@ -45,7 +54,12 @@ async function refreshAccessToken(): Promise<string | null> {
       }
     })();
   }
-  return refreshPromise;
+  return refreshPromise as Promise<RefreshedSession<U> | null>;
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  const refreshed = await refreshSession();
+  return refreshed?.accessToken ?? null;
 }
 
 export async function apiFetch<T>(

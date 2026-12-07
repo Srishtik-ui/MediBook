@@ -1,22 +1,10 @@
 import { closePool, getPool } from '../db/pool.js';
+import { DEFAULT_SPECIALTIES, ensureDefaultSpecialties } from '../db/specialties.js';
 import { logger } from '../lib/logger.js';
-
-const DEFAULT_SPECIALTIES = [
-  { name: 'General Medicine', slug: 'general-medicine' },
-  { name: 'Cardiology', slug: 'cardiology' },
-  { name: 'Dermatology', slug: 'dermatology' },
-  { name: 'Pediatrics', slug: 'pediatrics' },
-  { name: 'Orthopedics', slug: 'orthopedics' },
-];
 
 async function main() {
   const pool = getPool();
-  for (const spec of DEFAULT_SPECIALTIES) {
-    await pool.query(
-      'INSERT INTO specialties (name, slug) VALUES (?, ?) ON DUPLICATE KEY UPDATE name = VALUES(name)',
-      [spec.name, spec.slug],
-    );
-  }
+  await ensureDefaultSpecialties(pool);
   logger.info('Clinic specialties initialized', { count: DEFAULT_SPECIALTIES.length });
 }
 
