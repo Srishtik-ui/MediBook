@@ -12,7 +12,20 @@
     "fullName": "Kavita Nair",
     "phone": "+91 98200 10001"
   },
-  "patients": [],
+  "patients": [
+    {
+      "email": "aarav.sharma@medibook.local",
+      "password": "PatientPassword123!",
+      "fullName": "Aarav Sharma",
+      "phone": "+91 98111 22001"
+    },
+    {
+      "email": "priya.menon@medibook.local",
+      "password": "PatientPassword123!",
+      "fullName": "Priya Menon",
+      "phone": "+91 98111 22002"
+    }
+  ],
   "doctors": [
     {
       "email": "dr.mehta@medibook.local",
@@ -83,6 +96,40 @@
         { "dayOfWeek": 3, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
         { "dayOfWeek": 4, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" },
         { "dayOfWeek": 6, "startLocalTime": "09:00:00", "endLocalTime": "13:00:00" }
+      ]
+    },
+    {
+      "email": "dr.verma@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Arjun Verma",
+      "phone": "+91 98200 30005",
+      "specialtySlug": "orthopedics",
+      "qualification": "MBBS, MS (Orthopedics)",
+      "consultationRoom": "Room 302",
+      "bio": "Orthopedic specialist treating sports injuries, joint pain, fracture care, and spine rehabilitation.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 1, "startLocalTime": "09:30:00", "endLocalTime": "13:30:00" },
+        { "dayOfWeek": 2, "startLocalTime": "14:30:00", "endLocalTime": "18:00:00" },
+        { "dayOfWeek": 4, "startLocalTime": "09:30:00", "endLocalTime": "13:30:00" },
+        { "dayOfWeek": 5, "startLocalTime": "14:30:00", "endLocalTime": "18:00:00" }
+      ]
+    },
+    {
+      "email": "dr.kulkarni@medibook.local",
+      "password": "DoctorPassword123!",
+      "fullName": "Dr. Neha Kulkarni",
+      "phone": "+91 98200 30006",
+      "specialtySlug": "cardiology",
+      "qualification": "MBBS, MD, DNB (Cardiology)",
+      "consultationRoom": "Room 206",
+      "bio": "Clinical cardiologist focusing on arrhythmia management, ECG evaluation, and cardiac risk reduction.",
+      "isBookable": true,
+      "weeklyHours": [
+        { "dayOfWeek": 2, "startLocalTime": "15:00:00", "endLocalTime": "18:30:00" },
+        { "dayOfWeek": 3, "startLocalTime": "10:00:00", "endLocalTime": "14:00:00" },
+        { "dayOfWeek": 5, "startLocalTime": "15:00:00", "endLocalTime": "18:30:00" },
+        { "dayOfWeek": 6, "startLocalTime": "10:00:00", "endLocalTime": "13:00:00" }
       ]
     }
   ]
