@@ -36,9 +36,13 @@ export function LoginPage() {
 
   return (
     <div className="max-w-md mx-auto mt-8 surface-3d-elevated rounded-xl p-6">
-      <h1 className="text-xl font-semibold text-[#17212B]">Sign in to MediBook</h1>
+      <h1 className="text-xl font-semibold text-[#17212B]">
+        {from === '/admin' ? 'Sign in to Admin Panel' : 'Sign in to MediBook'}
+      </h1>
       <p className="mt-1 text-sm text-[#52606D]">
-        Access your appointments, schedule, or clinic dashboard.
+        {from === '/admin'
+          ? 'Sign in with a Clinic Admin account to manage doctors and appointments.'
+          : 'Access your appointments, schedule, or clinic admin dashboard.'}
       </p>
 
       {error && (

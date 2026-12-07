@@ -43,6 +43,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <NavLink to="/" end className={navLinkClass}>
                 Find a Doctor
               </NavLink>
+              {!user && (
+                <NavLink to="/admin" className={navLinkClass}>
+                  Admin Panel
+                </NavLink>
+              )}
               {user?.role === 'PATIENT' && (
                 <NavLink to="/patient" className={navLinkClass}>
                   My Appointments
@@ -105,42 +110,62 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Mobile navigation */}
-        {user && (
-          <nav
-            aria-label="Mobile navigation"
-            className="sm:hidden border-t border-[#E2E8F0] px-4 py-2 flex items-center gap-2 overflow-x-auto"
-          >
-            <NavLink to="/" end className={navLinkClass}>
-              Doctors
+        <nav
+          aria-label="Mobile navigation"
+          className="sm:hidden border-t border-[#E2E8F0] px-4 py-2 flex items-center gap-2 overflow-x-auto"
+        >
+          <NavLink to="/" end className={navLinkClass}>
+            Doctors
+          </NavLink>
+          {!user && (
+            <NavLink to="/admin" className={navLinkClass}>
+              Admin Panel
             </NavLink>
-            {user.role === 'PATIENT' && (
-              <NavLink to="/patient" className={navLinkClass}>
-                <span className="inline-flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5" />
-                  Appointments
-                </span>
+          )}
+          {user?.role === 'PATIENT' && (
+            <NavLink to="/patient" className={navLinkClass}>
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="w-3.5 h-3.5" />
+                Appointments
+              </span>
+            </NavLink>
+          )}
+          {user?.role === 'DOCTOR' && (
+            <>
+              <NavLink to="/doctor" end className={navLinkClass}>
+                Agenda
               </NavLink>
-            )}
-            {user.role === 'DOCTOR' && (
-              <>
-                <NavLink to="/doctor" end className={navLinkClass}>
-                  Agenda
-                </NavLink>
-                <NavLink to="/doctor/schedule" className={navLinkClass}>
-                  Hours &amp; Leave
-                </NavLink>
-              </>
-            )}
-            {user.role === 'ADMIN' && (
-              <NavLink to="/admin" className={navLinkClass}>
-                Admin
+              <NavLink to="/doctor/schedule" className={navLinkClass}>
+                Hours &amp; Leave
               </NavLink>
-            )}
-          </nav>
-        )}
+            </>
+          )}
+          {user?.role === 'ADMIN' && (
+            <NavLink to="/admin" className={navLinkClass}>
+              Admin
+            </NavLink>
+          )}
+        </nav>
       </header>
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">{children}</main>
+
+      <footer className="border-t border-[#DCE3EB] bg-white/80 py-3">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#52606D]">
+          <span>MediBook — Clinic Appointment System</span>
+          <div className="flex items-center gap-4">
+            <Link to="/" className="hover:text-[#17212B]">
+              Find a Doctor
+            </Link>
+            <Link to="/doctor" className="hover:text-[#17212B]">
+              Doctor Portal
+            </Link>
+            <Link to="/admin" className="hover:text-[#17212B] font-medium text-[#0F766E]">
+              Admin Panel
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }
