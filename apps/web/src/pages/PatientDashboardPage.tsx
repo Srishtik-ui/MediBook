@@ -144,36 +144,33 @@ export function PatientDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Purrweb-inspired Welcome Hero & Patient Pass Header */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#0F766E] via-[#0D6861] to-[#114B47] text-white p-5 sm:p-6 shadow-[0_14px_32px_-12px_rgba(15,118,110,0.45)] border border-[#0B534D]">
+      {/* PharmEasy-inspired Welcome Hero & Patient Pass Header */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#10847E] via-[#0E746F] to-[#0A5955] text-white p-5 sm:p-6 shadow-[0_14px_32px_-12px_rgba(16,132,126,0.45)] border border-[#095551]">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-medium text-white/95 backdrop-blur-sm">
-              <Sparkles className="w-3.5 h-3.5" />
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#A4D8D6]/20 border border-[#A4D8D6]/35 text-xs font-medium text-[#E8F8F7] backdrop-blur-sm">
+              <Sparkles className="w-3.5 h-3.5 text-[#A4D8D6]" />
               <span>Patient Care Portal · Asia/Kolkata (IST)</span>
             </div>
             <h1 className="text-2xl font-semibold tracking-tight">
               {user ? `Welcome back, ${user.fullName}` : 'My Appointments'}
             </h1>
-            <p className="text-sm text-white/80 max-w-xl">
+            <p className="text-sm text-[#E2F4F3] max-w-xl">
               Manage your upcoming in-person visits, track consultation rooms, and search your
               previous booking history by Booking #ID.
             </p>
 
             {user && (
               <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-full bg-white text-[#0F766E] font-semibold">
+                <span className="px-2.5 py-1 rounded-full bg-white text-[#10847E] font-semibold">
                   Patient ID #{user.id}
                 </span>
                 {user.phone && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 text-white border border-white/20">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#A4D8D6]/20 text-white border border-[#A4D8D6]/35">
                     <Phone className="w-3 h-3" />
                     {user.phone}
                   </span>
                 )}
-                <span className="px-2.5 py-1 rounded-full bg-white/10 text-white/90 border border-white/15">
-                  {user.email}
-                </span>
               </div>
             )}
           </div>
@@ -181,7 +178,7 @@ export function PatientDashboardPage() {
           <div className="flex items-center gap-2.5 shrink-0">
             <Link
               to="/"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl bg-white text-[#0F766E] hover:bg-[#F0FDFA] shadow-[0_4px_0_rgba(9,78,72,0.35)]"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl bg-[#F47748] text-white hover:bg-[#E26536] border border-[#D4592B] shadow-[0_4px_0_#B74820]"
             >
               <Plus className="w-4 h-4" />
               <span>Book Appointment</span>
@@ -193,42 +190,42 @@ export function PatientDashboardPage() {
       {/* Bento KPI Summary Strip */}
       <section aria-label="Appointment summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#EEF9F8] text-[#10847E] border border-[#A4D8D6]/60 flex items-center justify-center shrink-0">
             <Calendar className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-medium text-[#52606D]">Total Bookings</div>
-            <div className="text-xl font-semibold text-[#17212B]">{allCount}</div>
+            <div className="text-xs font-medium text-[#4F585E]">Total Bookings</div>
+            <div className="text-xl font-semibold text-[#30363C]">{allCount}</div>
           </div>
         </div>
 
         <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#E7F6F5] text-[#0E746F] border border-[#A4D8D6]/60 flex items-center justify-center shrink-0">
             <CalendarCheck2 className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-medium text-[#52606D]">Upcoming Visits</div>
-            <div className="text-xl font-semibold text-[#17212B]">{upcomingCount}</div>
+            <div className="text-xs font-medium text-[#4F585E]">Upcoming Visits</div>
+            <div className="text-xl font-semibold text-[#30363C]">{upcomingCount}</div>
           </div>
         </div>
 
         <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#007F56] border border-[#A7F3D0] flex items-center justify-center shrink-0">
             <CheckCircle2 className="w-5 h-5" />
           </div>
           <div>
-            <div className="text-xs font-medium text-[#52606D]">Completed</div>
-            <div className="text-xl font-semibold text-[#17212B]">{completedCount}</div>
+            <div className="text-xs font-medium text-[#4F585E]">Completed</div>
+            <div className="text-xl font-semibold text-[#30363C]">{completedCount}</div>
           </div>
         </div>
 
         <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
-          <div className="w-10 h-10 rounded-xl bg-[#FFF7ED] text-[#C2410C] flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-[#FFF4ED] text-[#F47748] border border-[#FED7AA] flex items-center justify-center shrink-0">
             <Clock className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-medium text-[#52606D]">Next Visit</div>
-            <div className="text-sm font-semibold text-[#17212B] truncate">
+            <div className="text-xs font-medium text-[#4F585E]">Next Visit</div>
+            <div className="text-sm font-semibold text-[#30363C] truncate">
               {nextAppointment
                 ? `${formatClinicDate(nextAppointment.localDate)} · ${nextAppointment.localStartTime}`
                 : 'No upcoming visit'}
@@ -274,7 +271,7 @@ export function PatientDashboardPage() {
                   Next Appointment
                 </h2>
                 {nextAppointment && (
-                  <span className="text-xs font-medium text-[#0F766E]">
+                  <span className="text-xs font-medium text-[#10847E]">
                     Booking #{nextAppointment.id}
                   </span>
                 )}
@@ -285,38 +282,38 @@ export function PatientDashboardPage() {
                   <div className="grid grid-cols-1 md:grid-cols-5 gap-5 items-center">
                     <div className="md:col-span-3 space-y-3">
                       <div className="flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-xl bg-[#E6F4F2] text-[#0F766E] border border-[#0F766E]/20 flex items-center justify-center font-semibold text-sm shrink-0">
+                        <div className="w-11 h-11 rounded-xl bg-[#EEF9F8] text-[#10847E] border border-[#A4D8D6] flex items-center justify-center font-semibold text-sm shrink-0">
                           {getInitials(nextAppointment.doctorName)}
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-base font-semibold text-[#17212B]">
+                            <span className="text-base font-semibold text-[#30363C]">
                               {nextAppointment.doctorName}
                             </span>
                             <StatusBadge status={nextAppointment.status} />
                           </div>
-                          <p className="text-sm text-[#52606D]">{nextAppointment.specialtyName}</p>
+                          <p className="text-sm text-[#4F585E]">{nextAppointment.specialtyName}</p>
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#52606D]">
-                        <div className="flex items-center gap-1.5 bg-[#F7F8FA] border border-[#E2E8F0] rounded-lg px-2.5 py-2">
-                          <Calendar className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
-                          <span className="font-medium text-[#17212B]">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#4F585E]">
+                        <div className="flex items-center gap-1.5 bg-[#F4F7FB] border border-[#DCE3EB] rounded-lg px-2.5 py-2">
+                          <Calendar className="w-3.5 h-3.5 text-[#10847E] shrink-0" />
+                          <span className="font-medium text-[#30363C]">
                             {formatClinicDate(nextAppointment.localDate)}
                           </span>
                         </div>
-                        <div className="flex items-center gap-1.5 bg-[#F7F8FA] border border-[#E2E8F0] rounded-lg px-2.5 py-2">
-                          <Clock className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
-                          <span className="font-medium text-[#17212B]">
+                        <div className="flex items-center gap-1.5 bg-[#F4F7FB] border border-[#DCE3EB] rounded-lg px-2.5 py-2">
+                          <Clock className="w-3.5 h-3.5 text-[#10847E] shrink-0" />
+                          <span className="font-medium text-[#30363C]">
                             {nextAppointment.localStartTime} – {nextAppointment.localEndTime} IST
                           </span>
                         </div>
                       </div>
 
                       {nextAppointment.consultationRoom && (
-                        <div className="inline-flex items-center gap-1.5 text-xs text-[#52606D]">
-                          <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
+                        <div className="inline-flex items-center gap-1.5 text-xs text-[#4F585E]">
+                          <MapPin className="w-3.5 h-3.5 text-[#10847E]" />
                           <span>Consultation Room: {nextAppointment.consultationRoom}</span>
                         </div>
                       )}
@@ -388,7 +385,7 @@ export function PatientDashboardPage() {
                       className="surface-3d-row rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="flex items-start gap-3">
-                        <div className="w-9 h-9 rounded-lg bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5">
+                        <div className="w-9 h-9 rounded-lg bg-[#EEF9F8] text-[#10847E] flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5">
                           {getInitials(a.doctorName)}
                         </div>
                         <div>
@@ -436,8 +433,8 @@ export function PatientDashboardPage() {
             <section aria-labelledby="history-heading" className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <History className="w-4 h-4 text-[#0F766E]" />
-                  <h2 id="history-heading" className="text-sm font-semibold text-[#17212B]">
+                  <History className="w-4 h-4 text-[#10847E]" />
+                  <h2 id="history-heading" className="text-sm font-semibold text-[#30363C]">
                     Previous Appointments ({history.length})
                   </h2>
                 </div>
@@ -468,8 +465,8 @@ export function PatientDashboardPage() {
                         onClick={() => setHistoryStatusFilter(tab.key)}
                         className={`px-2.5 py-1 text-xs font-medium rounded-full border cursor-pointer ${
                           active
-                            ? 'bg-[#0F766E] text-white border-[#0F766E]'
-                            : 'bg-white text-[#52606D] border-[#DCE3EB] hover:text-[#17212B] hover:border-[#CBD5E1]'
+                            ? 'bg-[#10847E] text-white border-[#10847E]'
+                            : 'bg-white text-[#4F585E] border-[#DCE3EB] hover:text-[#30363C] hover:border-[#A4D8D6]'
                         }`}
                       >
                         {tab.label}
@@ -522,7 +519,7 @@ export function PatientDashboardPage() {
                             <p className="text-xs text-[#991B1B]">Note: {a.cancellationReason}</p>
                           )}
                           {a.rescheduledToAppointmentId && (
-                            <p className="text-xs text-[#0F766E]">
+                            <p className="text-xs text-[#10847E]">
                               Rescheduled to Booking #{a.rescheduledToAppointmentId}
                             </p>
                           )}
@@ -556,14 +553,14 @@ export function PatientDashboardPage() {
             <div className="surface-3d rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Stethoscope className="w-4 h-4 text-[#0F766E]" />
-                  <h2 className="text-sm font-semibold text-[#17212B]">Quick Book by Specialty</h2>
+                  <Stethoscope className="w-4 h-4 text-[#10847E]" />
+                  <h2 className="text-sm font-semibold text-[#30363C]">Quick Book by Specialty</h2>
                 </div>
-                <Link to="/" className="text-xs font-medium text-[#0F766E] hover:underline">
+                <Link to="/" className="text-xs font-medium text-[#10847E] hover:underline">
                   View all
                 </Link>
               </div>
-              <p className="text-xs text-[#52606D]">
+              <p className="text-xs text-[#4F585E]">
                 Jump straight to open 30-minute consultation slots by department.
               </p>
               <div className="flex flex-wrap gap-2">
@@ -571,7 +568,7 @@ export function PatientDashboardPage() {
                   <Link
                     key={s.id}
                     to={`/?specialty=${encodeURIComponent(s.slug)}`}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-xl bg-[#F7F8FA] hover:bg-[#E6F4F2] text-[#17212B] hover:text-[#0F766E] border border-[#DCE3EB] hover:border-[#0F766E]/30"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-xl bg-[#EEF9F8]/60 hover:bg-[#EEF9F8] text-[#30363C] hover:text-[#10847E] border border-[#DCE3EB] hover:border-[#A4D8D6]"
                   >
                     <span>{s.name}</span>
                     <ArrowUpRight className="w-3 h-3 opacity-70" />

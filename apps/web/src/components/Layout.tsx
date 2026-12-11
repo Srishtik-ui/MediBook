@@ -15,23 +15,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `px-3 py-1.5 rounded-md text-sm font-medium ${
       isActive
-        ? 'bg-[#E6F4F2] text-[#0F766E] border border-[#0F766E]/20 badge-3d'
-        : 'text-[#52606D] hover:text-[#17212B] hover:bg-[#F1F5F9]'
+        ? 'bg-[#EEF9F8] text-[#10847E] border border-[#A4D8D6] badge-3d'
+        : 'text-[#4F585E] hover:text-[#30363C] hover:bg-[#F4F7FB]'
     }`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F7F8FA] text-[#17212B]">
+    <div className="min-h-screen flex flex-col bg-[#F4F7FB] text-[#30363C]">
       <header className="bg-white/95 backdrop-blur-sm border-b border-[#DCE3EB] shadow-[0_2px_10px_-4px_rgba(23,33,43,0.08)] sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <Link
               to="/"
-              className="flex items-center gap-2.5 font-semibold text-[#17212B] tracking-tight group"
+              className="flex items-center gap-2.5 font-semibold text-[#30363C] tracking-tight group"
             >
               <span
-                className="w-8 h-8 rounded-lg bg-[#0F766E] text-white flex items-center justify-center transition-transform group-hover:-translate-y-0.5"
+                className="w-8 h-8 rounded-lg bg-[#10847E] text-white flex items-center justify-center transition-transform group-hover:-translate-y-0.5"
                 style={{
-                  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 3px 0 #094E48, 0 6px 12px -4px rgba(15,118,110,0.4)',
+                  boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 3px 0 #095551, 0 6px 12px -4px rgba(16,132,126,0.4)',
                 }}
               >
                 <Stethoscope className="w-4 h-4" />
@@ -160,7 +160,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <Link to="/doctor" className="hover:text-[#17212B]">
               Doctor Portal
             </Link>
-            <Link to="/admin" className="hover:text-[#17212B] font-medium text-[#0F766E]">
+            <Link to="/admin" className="hover:text-[#30363C] font-medium text-[#10847E]">
               Admin Panel
             </Link>
           </div>
