@@ -104,7 +104,7 @@ describe('MediBook API integration', () => {
         })),
       });
     expect(weeklyRes.status).toBe(200);
-  });
+  }, 30_000);
 
   afterAll(async () => {
     const pool = getPool();

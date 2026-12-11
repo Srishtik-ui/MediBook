@@ -1,6 +1,19 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, Clock, MapPin, Phone, Search } from 'lucide-react';
+import {
+  ArrowUpRight,
+  Calendar,
+  CalendarCheck2,
+  CheckCircle2,
+  Clock,
+  History,
+  MapPin,
+  Phone,
+  Plus,
+  Search,
+  Sparkles,
+  Stethoscope,
+} from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { Clinic3DRoomCard } from '../components/Clinic3DRoomCard';
 import { StatusBadge } from '../components/StatusBadge';
@@ -27,6 +40,29 @@ interface Appointment {
   rescheduledFromAppointmentId: number | null;
 }
 
+interface Specialty {
+  id: number;
+  name: string;
+  slug: string;
+}
+
+function getInitials(name: string): string {
+  const cleaned = name.replace(/^Dr\.?\s+/i, '').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'MD';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+const HISTORY_STATUS_TABS = [
+  { key: '', label: 'All' },
+  { key: 'COMPLETED', label: 'Completed' },
+  { key: 'CANCELLED', label: 'Cancelled' },
+  { key: 'RESCHEDULED', label: 'Rescheduled' },
+  { key: 'NO_SHOW', label: 'No-show' },
+  { key: 'CONFIRMED', label: 'Past Confirmed' },
+] as const;
+
 export function PatientDashboardPage() {
   const { user } = useAuth();
   const location = useLocation();
@@ -41,6 +77,11 @@ export function PatientDashboardPage() {
   const apptsQuery = useQuery({
     queryKey: ['my-appointments'],
     queryFn: () => apiFetch<{ appointments: Appointment[] }>('/appointments/mine'),
+  });
+
+  const specialtiesQuery = useQuery({
+    queryKey: ['specialties'],
+    queryFn: () => apiFetch<{ specialties: Specialty[] }>('/doctors/specialties'),
   });
 
   const cancelMutation = useMutation({
@@ -59,7 +100,7 @@ export function PatientDashboardPage() {
     },
   });
 
-  const { nextAppointment, upcoming, history } = useMemo(() => {
+  const { allCount, nextAppointment, upcoming, history, completedCount } = useMemo(() => {
     const all = apptsQuery.data?.appointments ?? [];
     const nowMs = Date.now();
 
@@ -71,10 +112,14 @@ export function PatientDashboardPage() {
       (a) => a.status !== 'CONFIRMED' || new Date(a.endsAtUtc).getTime() < nowMs,
     );
 
+    const completed = all.filter((a) => a.status === 'COMPLETED').length;
+
     return {
+      allCount: all.length,
       nextAppointment: activeUpcoming[0] ?? null,
       upcoming: activeUpcoming.slice(1),
       history: pastOrClosed,
+      completedCount: completed,
     };
   }, [apptsQuery.data?.appointments]);
 
@@ -94,44 +139,111 @@ export function PatientDashboardPage() {
     });
   }, [history, historySearch, historyStatusFilter]);
 
+  const upcomingCount = (nextAppointment ? 1 : 0) + upcoming.length;
+  const specialties = specialtiesQuery.data?.specialties ?? [];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-[#17212B]">My Appointments</h1>
-          <p className="mt-0.5 text-sm text-[#52606D]">
-            Manage upcoming clinic visits and view your previous appointment history.
-          </p>
-          {user && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#52606D]">
-              <span className="px-2 py-0.5 rounded bg-[#E6F4F2] text-[#0F766E] border border-[#0F766E]/20 font-medium">
-                Patient ID #{user.id}
-              </span>
-              {user.phone && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F1F5F9] text-[#17212B] border border-[#DCE3EB]">
-                  <Phone className="w-3 h-3 text-[#0F766E]" />
-                  {user.phone}
-                </span>
-              )}
-              <span className="text-[#52606D]">{user.email}</span>
+      {/* Purrweb-inspired Welcome Hero & Patient Pass Header */}
+      <section className="rounded-2xl bg-gradient-to-br from-[#0F766E] via-[#0D6861] to-[#114B47] text-white p-5 sm:p-6 shadow-[0_14px_32px_-12px_rgba(15,118,110,0.45)] border border-[#0B534D]">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-xs font-medium text-white/95 backdrop-blur-sm">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Patient Care Portal · Asia/Kolkata (IST)</span>
             </div>
-          )}
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {user ? `Welcome back, ${user.fullName}` : 'My Appointments'}
+            </h1>
+            <p className="text-sm text-white/80 max-w-xl">
+              Manage your upcoming in-person visits, track consultation rooms, and search your
+              previous booking history by Booking #ID.
+            </p>
+
+            {user && (
+              <div className="pt-1 flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-white text-[#0F766E] font-semibold">
+                  Patient ID #{user.id}
+                </span>
+                {user.phone && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/15 text-white border border-white/20">
+                    <Phone className="w-3 h-3" />
+                    {user.phone}
+                  </span>
+                )}
+                <span className="px-2.5 py-1 rounded-full bg-white/10 text-white/90 border border-white/15">
+                  {user.email}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <Link
+              to="/"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl bg-white text-[#0F766E] hover:bg-[#F0FDFA] shadow-[0_4px_0_rgba(9,78,72,0.35)]"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Book Appointment</span>
+            </Link>
+          </div>
         </div>
-        <Link
-          to="/"
-          className="inline-flex items-center justify-center px-3.5 py-2 text-sm font-medium rounded-md btn-3d-primary"
-        >
-          Book new appointment
-        </Link>
-      </div>
+      </section>
+
+      {/* Bento KPI Summary Strip */}
+      <section aria-label="Appointment summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center shrink-0">
+            <Calendar className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xs font-medium text-[#52606D]">Total Bookings</div>
+            <div className="text-xl font-semibold text-[#17212B]">{allCount}</div>
+          </div>
+        </div>
+
+        <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#EFF6FF] text-[#1D4ED8] flex items-center justify-center shrink-0">
+            <CalendarCheck2 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xs font-medium text-[#52606D]">Upcoming Visits</div>
+            <div className="text-xl font-semibold text-[#17212B]">{upcomingCount}</div>
+          </div>
+        </div>
+
+        <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] text-[#059669] flex items-center justify-center shrink-0">
+            <CheckCircle2 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xs font-medium text-[#52606D]">Completed</div>
+            <div className="text-xl font-semibold text-[#17212B]">{completedCount}</div>
+          </div>
+        </div>
+
+        <div className="surface-3d rounded-2xl p-4 flex items-center gap-3.5">
+          <div className="w-10 h-10 rounded-xl bg-[#FFF7ED] text-[#C2410C] flex items-center justify-center shrink-0">
+            <Clock className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-[#52606D]">Next Visit</div>
+            <div className="text-sm font-semibold text-[#17212B] truncate">
+              {nextAppointment
+                ? `${formatClinicDate(nextAppointment.localDate)} · ${nextAppointment.localStartTime}`
+                : 'No upcoming visit'}
+            </div>
+          </div>
+        </div>
+      </section>
 
       {banner && (
-        <div className="p-3 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-sm text-[#065F46] flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-sm text-[#065F46] flex items-center justify-between">
           <span>{banner}</span>
           <button
             type="button"
             onClick={() => setBanner(null)}
-            className="text-xs underline cursor-pointer"
+            className="text-xs font-medium underline cursor-pointer"
           >
             Dismiss
           </button>
@@ -141,224 +253,363 @@ export function PatientDashboardPage() {
       {actionError && (
         <div
           role="alert"
-          className="p-3 rounded-md bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#991B1B]"
+          className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-sm text-[#991B1B]"
         >
           {actionError}
         </div>
       )}
 
       {apptsQuery.isLoading ? (
-        <div className="bg-white border border-[#E2E8F0] rounded-lg p-8 text-center text-sm text-[#52606D]">
+        <div className="surface-3d rounded-2xl p-10 text-center text-sm text-[#52606D]">
           Loading your appointments...
         </div>
       ) : (
-        <>
-          {/* Next Appointment */}
-          <section aria-labelledby="next-appt-heading">
-            <h2 id="next-appt-heading" className="text-sm font-semibold text-[#17212B] mb-2">
-              Next Appointment
-            </h2>
-            {nextAppointment ? (
-              <Tilt3DCard className="surface-3d-elevated p-5">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-center">
-                  <div className="lg:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-base font-semibold text-[#17212B]">
-                          {nextAppointment.doctorName}
-                        </span>
-                        <StatusBadge status={nextAppointment.status} />
-                        <span className="text-xs px-2 py-0.5 rounded bg-[#F1F5F9] text-[#52606D] border border-[#DCE3EB]">
-                          Booking #{nextAppointment.id}
-                        </span>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          {/* Primary Left Workspace (2 columns on desktop) */}
+          <div className="lg:col-span-2 space-y-6">
+            {/* Next Appointment Spotlight */}
+            <section aria-labelledby="next-appt-heading">
+              <div className="flex items-center justify-between mb-2.5">
+                <h2 id="next-appt-heading" className="text-sm font-semibold text-[#17212B]">
+                  Next Appointment
+                </h2>
+                {nextAppointment && (
+                  <span className="text-xs font-medium text-[#0F766E]">
+                    Booking #{nextAppointment.id}
+                  </span>
+                )}
+              </div>
+
+              {nextAppointment ? (
+                <Tilt3DCard className="surface-3d-elevated rounded-2xl p-5">
+                  <div className="grid grid-cols-1 md:grid-cols-5 gap-5 items-center">
+                    <div className="md:col-span-3 space-y-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-xl bg-[#E6F4F2] text-[#0F766E] border border-[#0F766E]/20 flex items-center justify-center font-semibold text-sm shrink-0">
+                          {getInitials(nextAppointment.doctorName)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-base font-semibold text-[#17212B]">
+                              {nextAppointment.doctorName}
+                            </span>
+                            <StatusBadge status={nextAppointment.status} />
+                          </div>
+                          <p className="text-sm text-[#52606D]">{nextAppointment.specialtyName}</p>
+                        </div>
                       </div>
-                      <p className="text-sm text-[#52606D]">{nextAppointment.specialtyName}</p>
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-[#52606D] pt-1">
-                        <span className="inline-flex items-center gap-1">
-                          <Calendar className="w-3.5 h-3.5 text-[#0F766E]" />
-                          {formatClinicDate(nextAppointment.localDate)}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-[#0F766E]" />
-                          {nextAppointment.localStartTime} – {nextAppointment.localEndTime} IST
-                        </span>
-                        {nextAppointment.consultationRoom && (
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
-                            {nextAppointment.consultationRoom}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs text-[#52606D]">
+                        <div className="flex items-center gap-1.5 bg-[#F7F8FA] border border-[#E2E8F0] rounded-lg px-2.5 py-2">
+                          <Calendar className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                          <span className="font-medium text-[#17212B]">
+                            {formatClinicDate(nextAppointment.localDate)}
                           </span>
-                        )}
+                        </div>
+                        <div className="flex items-center gap-1.5 bg-[#F7F8FA] border border-[#E2E8F0] rounded-lg px-2.5 py-2">
+                          <Clock className="w-3.5 h-3.5 text-[#0F766E] shrink-0" />
+                          <span className="font-medium text-[#17212B]">
+                            {nextAppointment.localStartTime} – {nextAppointment.localEndTime} IST
+                          </span>
+                        </div>
                       </div>
-                      {nextAppointment.reason && (
-                        <p className="text-xs text-[#52606D]">Reason: {nextAppointment.reason}</p>
+
+                      {nextAppointment.consultationRoom && (
+                        <div className="inline-flex items-center gap-1.5 text-xs text-[#52606D]">
+                          <MapPin className="w-3.5 h-3.5 text-[#0F766E]" />
+                          <span>Consultation Room: {nextAppointment.consultationRoom}</span>
+                        </div>
                       )}
-                    </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      <Link
-                        to={`/doctors/${nextAppointment.doctorId}/book?reschedule=${nextAppointment.id}`}
-                        className="px-3 py-1.5 text-sm font-medium rounded-md btn-3d-secondary"
-                      >
-                        Reschedule
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={cancelMutation.isPending}
-                        onClick={() => cancelMutation.mutate(nextAppointment.id)}
-                        className="px-3 py-1.5 text-sm font-medium border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#991B1B] rounded-md shadow-[0_2px_0_#FECACA] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
+                      {nextAppointment.reason && (
+                        <p className="text-xs text-[#52606D] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3 py-2">
+                          <span className="font-medium text-[#17212B]">Visit reason:</span>{' '}
+                          {nextAppointment.reason}
+                        </p>
+                      )}
 
-                  <Clinic3DRoomCard
-                    room={nextAppointment.consultationRoom}
-                    doctorName={nextAppointment.doctorName}
-                    specialty={nextAppointment.specialtyName}
-                    slotLabel={`${nextAppointment.localStartTime} IST`}
-                  />
-                </div>
-              </Tilt3DCard>
-            ) : (
-              <div className="surface-3d rounded-xl p-6 text-sm text-[#52606D]">
-                You have no upcoming appointments.{' '}
-                <Link to="/" className="text-[#0F766E] font-medium hover:underline">
-                  Find a doctor
-                </Link>{' '}
-                to schedule a visit.
-              </div>
-            )}
-          </section>
-
-          {/* Other Upcoming */}
-          {upcoming.length > 0 && (
-            <section aria-labelledby="upcoming-heading">
-              <h2 id="upcoming-heading" className="text-sm font-semibold text-[#17212B] mb-2">
-                Upcoming Appointments
-              </h2>
-              <div className="space-y-2.5">
-                {upcoming.map((a) => (
-                  <div
-                    key={a.id}
-                    className="surface-3d-row rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-[#17212B]">{a.doctorName}</span>
-                        <StatusBadge status={a.status} />
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#52606D] border border-[#DCE3EB]">
-                          Booking #{a.id}
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Link
+                          to={`/doctors/${nextAppointment.doctorId}/book?reschedule=${nextAppointment.id}`}
+                          className="px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-lg btn-3d-secondary"
+                        >
+                          Reschedule
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={cancelMutation.isPending}
+                          onClick={() => cancelMutation.mutate(nextAppointment.id)}
+                          className="px-3.5 py-1.5 text-xs sm:text-sm font-medium border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#991B1B] rounded-lg shadow-[0_2px_0_#FECACA] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
                       </div>
-                      <p className="text-xs text-[#52606D] mt-0.5">
-                        {a.specialtyName} · {formatClinicDate(a.localDate)} · {a.localStartTime} –{' '}
-                        {a.localEndTime} IST
-                      </p>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Link
-                        to={`/doctors/${a.doctorId}/book?reschedule=${a.id}`}
-                        className="px-2.5 py-1 text-xs font-medium rounded btn-3d-secondary"
-                      >
-                        Reschedule
-                      </Link>
-                      <button
-                        type="button"
-                        disabled={cancelMutation.isPending}
-                        onClick={() => cancelMutation.mutate(a.id)}
-                        className="px-2.5 py-1 text-xs font-medium border border-[#FECACA] text-[#991B1B] rounded bg-white hover:bg-[#FEF2F2] shadow-[0_2px_0_#FECACA] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
+
+                    <div className="md:col-span-2">
+                      <Clinic3DRoomCard
+                        room={nextAppointment.consultationRoom}
+                        doctorName={nextAppointment.doctorName}
+                        specialty={nextAppointment.specialtyName}
+                        slotLabel={`${nextAppointment.localStartTime} IST`}
+                      />
                     </div>
                   </div>
-                ))}
-              </div>
+                </Tilt3DCard>
+              ) : (
+                <div className="surface-3d rounded-2xl p-6 text-sm text-[#52606D] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-medium text-[#17212B]">No upcoming appointments scheduled</p>
+                    <p className="text-xs text-[#52606D] mt-0.5">
+                      Choose a specialist from the directory to reserve a 30-minute clinic slot.
+                    </p>
+                  </div>
+                  <Link
+                    to="/"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg btn-3d-primary shrink-0"
+                  >
+                    <span>Find a doctor</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              )}
             </section>
-          )}
 
-          {/* Previous Appointments / History */}
-          <section aria-labelledby="history-heading" className="space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <h2 id="history-heading" className="text-sm font-semibold text-[#17212B]">
-                Previous Appointments ({history.length})
-              </h2>
-              {history.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
+            {/* Other Upcoming Appointments */}
+            {upcoming.length > 0 && (
+              <section aria-labelledby="upcoming-heading" className="space-y-2.5">
+                <h2 id="upcoming-heading" className="text-sm font-semibold text-[#17212B]">
+                  Upcoming Appointments ({upcoming.length})
+                </h2>
+                <div className="space-y-2.5">
+                  {upcoming.map((a) => (
+                    <div
+                      key={a.id}
+                      className="surface-3d-row rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-lg bg-[#E6F4F2] text-[#0F766E] flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5">
+                          {getInitials(a.doctorName)}
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-[#17212B]">
+                              {a.doctorName}
+                            </span>
+                            <StatusBadge status={a.status} />
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#52606D] border border-[#DCE3EB]">
+                              Booking #{a.id}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#52606D] mt-1">
+                            {a.specialtyName}
+                            {a.consultationRoom ? ` · ${a.consultationRoom}` : ''} ·{' '}
+                            {formatClinicDate(a.localDate)} · {a.localStartTime} – {a.localEndTime}{' '}
+                            IST
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Link
+                          to={`/doctors/${a.doctorId}/book?reschedule=${a.id}`}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg btn-3d-secondary"
+                        >
+                          Reschedule
+                        </Link>
+                        <button
+                          type="button"
+                          disabled={cancelMutation.isPending}
+                          onClick={() => cancelMutation.mutate(a.id)}
+                          className="px-3 py-1.5 text-xs font-medium border border-[#FECACA] text-[#991B1B] rounded-lg bg-white hover:bg-[#FEF2F2] shadow-[0_2px_0_#FECACA] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Previous Appointments / History */}
+            <section aria-labelledby="history-heading" className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <History className="w-4 h-4 text-[#0F766E]" />
+                  <h2 id="history-heading" className="text-sm font-semibold text-[#17212B]">
+                    Previous Appointments ({history.length})
+                  </h2>
+                </div>
+
+                {history.length > 0 && (
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#52606D] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-[#52606D] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="search"
                       aria-label="Search previous appointments by Booking ID or doctor"
                       placeholder="Search #ID or doctor..."
                       value={historySearch}
                       onChange={(e) => setHistorySearch(e.target.value)}
-                      className="pl-8 pr-2.5 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-md w-48"
+                      className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg w-56"
                     />
                   </div>
-                  <select
-                    aria-label="Filter previous appointments by status"
-                    value={historyStatusFilter}
-                    onChange={(e) => setHistoryStatusFilter(e.target.value)}
-                    className="px-2.5 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-md"
-                  >
-                    <option value="">All statuses</option>
-                    <option value="COMPLETED">Completed</option>
-                    <option value="CANCELLED">Cancelled</option>
-                    <option value="RESCHEDULED">Rescheduled</option>
-                    <option value="NO_SHOW">No-show</option>
-                    <option value="CONFIRMED">Past Confirmed</option>
-                  </select>
+                )}
+              </div>
+
+              {history.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {HISTORY_STATUS_TABS.map((tab) => {
+                    const active = historyStatusFilter === tab.key;
+                    return (
+                      <button
+                        key={tab.key || 'ALL'}
+                        type="button"
+                        onClick={() => setHistoryStatusFilter(tab.key)}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-full border cursor-pointer ${
+                          active
+                            ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                            : 'bg-white text-[#52606D] border-[#DCE3EB] hover:text-[#17212B] hover:border-[#CBD5E1]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
                 </div>
               )}
-            </div>
-            {history.length === 0 ? (
-              <div className="surface-3d rounded-xl p-6 text-sm text-[#52606D]">
-                No past appointments yet.
-              </div>
-            ) : filteredHistory.length === 0 ? (
-              <div className="surface-3d rounded-xl p-6 text-sm text-[#52606D]">
-                No previous appointments match your search.
-              </div>
-            ) : (
-              <div className="surface-3d rounded-xl divide-y divide-[#E2E8F0]">
-                {filteredHistory.map((a) => (
-                  <div key={a.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-medium text-[#17212B]">{a.doctorName}</span>
-                        <StatusBadge status={a.status} />
-                        <span className="text-xs px-1.5 py-0.5 rounded bg-[#F1F5F9] text-[#52606D] border border-[#DCE3EB]">
-                          Booking #{a.id}
-                        </span>
+
+              {history.length === 0 ? (
+                <div className="surface-3d rounded-2xl p-6 text-sm text-[#52606D]">
+                  No past appointments yet. Any completed, cancelled, or rescheduled bookings will
+                  appear here with their Booking #ID.
+                </div>
+              ) : filteredHistory.length === 0 ? (
+                <div className="surface-3d rounded-2xl p-6 text-sm text-[#52606D]">
+                  No previous appointments match your search or status filter.
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredHistory.map((a) => (
+                    <div
+                      key={a.id}
+                      className="surface-3d-row rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-lg bg-[#F1F5F9] text-[#52606D] flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5">
+                          {getInitials(a.doctorName)}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-[#17212B]">
+                              {a.doctorName}
+                            </span>
+                            <StatusBadge status={a.status} />
+                            <span className="text-xs px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#52606D] border border-[#DCE3EB]">
+                              Booking #{a.id}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#52606D]">
+                            {a.specialtyName}
+                            {a.consultationRoom ? ` · ${a.consultationRoom}` : ''} ·{' '}
+                            {formatClinicDate(a.localDate)} · {a.localStartTime} – {a.localEndTime}{' '}
+                            IST
+                          </p>
+                          {a.reason && (
+                            <p className="text-xs text-[#52606D]">Reason: {a.reason}</p>
+                          )}
+                          {a.cancellationReason && (
+                            <p className="text-xs text-[#991B1B]">Note: {a.cancellationReason}</p>
+                          )}
+                          {a.rescheduledToAppointmentId && (
+                            <p className="text-xs text-[#0F766E]">
+                              Rescheduled to Booking #{a.rescheduledToAppointmentId}
+                            </p>
+                          )}
+                          {a.rescheduledFromAppointmentId && (
+                            <p className="text-xs text-[#52606D]">
+                              Rescheduled from Booking #{a.rescheduledFromAppointmentId}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-[#52606D]">
-                        {a.specialtyName}
-                        {a.consultationRoom ? ` · ${a.consultationRoom}` : ''} ·{' '}
-                        {formatClinicDate(a.localDate)} · {a.localStartTime} – {a.localEndTime} IST
-                      </p>
-                      {a.reason && <p className="text-xs text-[#52606D]">Reason: {a.reason}</p>}
-                      {a.cancellationReason && (
-                        <p className="text-xs text-[#991B1B]">Note: {a.cancellationReason}</p>
-                      )}
-                      {a.rescheduledToAppointmentId && (
-                        <p className="text-xs text-[#0F766E]">
-                          Rescheduled to Booking #{a.rescheduledToAppointmentId}
-                        </p>
-                      )}
-                      {a.rescheduledFromAppointmentId && (
-                        <p className="text-xs text-[#52606D]">
-                          Rescheduled from Booking #{a.rescheduledFromAppointmentId}
-                        </p>
-                      )}
+
+                      <div className="shrink-0">
+                        <Link
+                          to={`/doctors/${a.doctorId}/book`}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg btn-3d-secondary"
+                        >
+                          <span>Book again</span>
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
                     </div>
-                  </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right Bento Rail */}
+          <aside className="space-y-4">
+            {/* Quick Care by Specialty */}
+            <div className="surface-3d rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Stethoscope className="w-4 h-4 text-[#0F766E]" />
+                  <h2 className="text-sm font-semibold text-[#17212B]">Quick Book by Specialty</h2>
+                </div>
+                <Link to="/" className="text-xs font-medium text-[#0F766E] hover:underline">
+                  View all
+                </Link>
+              </div>
+              <p className="text-xs text-[#52606D]">
+                Jump straight to open 30-minute consultation slots by department.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {specialties.map((s) => (
+                  <Link
+                    key={s.id}
+                    to={`/?specialty=${encodeURIComponent(s.slug)}`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-xl bg-[#F7F8FA] hover:bg-[#E6F4F2] text-[#17212B] hover:text-[#0F766E] border border-[#DCE3EB] hover:border-[#0F766E]/30"
+                  >
+                    <span>{s.name}</span>
+                    <ArrowUpRight className="w-3 h-3 opacity-70" />
+                  </Link>
                 ))}
               </div>
-            )}
-          </section>
-        </>
+            </div>
+
+            {/* Patient Account & Visit Info */}
+            <div className="surface-3d rounded-2xl p-4 space-y-3">
+              <h2 className="text-sm font-semibold text-[#17212B]">Clinic Visit Details</h2>
+              <dl className="space-y-2 text-xs">
+                {user && (
+                  <>
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-[#F1F5F9]">
+                      <dt className="text-[#52606D]">Patient ID</dt>
+                      <dd className="font-semibold text-[#17212B]">#{user.id}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-[#F1F5F9]">
+                      <dt className="text-[#52606D]">Registered Phone</dt>
+                      <dd className="font-medium text-[#17212B]">
+                        {user.phone || 'Not provided'}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                <div className="flex items-center justify-between gap-2 py-1 border-b border-[#F1F5F9]">
+                  <dt className="text-[#52606D]">Consultation Length</dt>
+                  <dd className="font-medium text-[#17212B]">30 minutes (In-person)</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2 py-1">
+                  <dt className="text-[#52606D]">Clinic Timezone</dt>
+                  <dd className="font-medium text-[#17212B]">Asia/Kolkata (IST)</dd>
+                </div>
+              </dl>
+            </div>
+          </aside>
+        </div>
       )}
     </div>
   );

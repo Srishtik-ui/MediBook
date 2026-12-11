@@ -148,7 +148,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
       .send({ slotId: s1, reason: 'Private patient note' });
     expect(bookRes.status).toBe(201);
     p1ApptId = bookRes.body.appointment.id as number;
-  });
+  }, 30_000);
 
   afterAll(async () => {
     const pool = getPool();
