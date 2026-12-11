@@ -33,7 +33,9 @@ interface AdminInvitation {
 
 interface AdminAppointment {
   id: number;
+  patientId: number;
   patientName: string;
+  patientPhone: string | null;
   doctorId: number;
   doctorName: string;
   specialtyName: string;
@@ -42,6 +44,7 @@ interface AdminAppointment {
   localEndTime: string;
   status: string;
   reason: string;
+  cancellationReason: string | null;
 }
 
 export function AdminDashboardPage() {
@@ -50,6 +53,7 @@ export function AdminDashboardPage() {
   const [filterDate, setFilterDate] = useState('');
   const [filterDoctorId, setFilterDoctorId] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [filterPatientQuery, setFilterPatientQuery] = useState('');
 
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -174,6 +178,17 @@ export function AdminDashboardPage() {
   const doctors = adminDoctorsQuery.data?.doctors ?? [];
   const invitations = adminDoctorsQuery.data?.invitations ?? [];
   const appointments = apptsQuery.data?.appointments ?? [];
+  const normalizedPatientQuery = filterPatientQuery.trim().toLowerCase().replace(/^#/, '');
+  const filteredAppointments = normalizedPatientQuery
+    ? appointments.filter(
+        (a) =>
+          String(a.id).includes(normalizedPatientQuery) ||
+          String(a.patientId).includes(normalizedPatientQuery) ||
+          a.patientName.toLowerCase().includes(normalizedPatientQuery) ||
+          (a.patientPhone ?? '').toLowerCase().includes(normalizedPatientQuery) ||
+          a.doctorName.toLowerCase().includes(normalizedPatientQuery),
+      )
+    : appointments;
 
   return (
     <div className="space-y-6">
@@ -267,7 +282,21 @@ export function AdminDashboardPage() {
             </select>
           </div>
 
-          {(filterDate || filterDoctorId || filterStatus) && (
+          <div>
+            <label htmlFor="admin-filter-patient" className="block text-[11px] font-medium text-[#52606D]">
+              Patient / Phone / #ID
+            </label>
+            <input
+              id="admin-filter-patient"
+              type="search"
+              placeholder="Name, phone, or #ID..."
+              value={filterPatientQuery}
+              onChange={(e) => setFilterPatientQuery(e.target.value)}
+              className="mt-0.5 px-2.5 py-1.5 text-sm border border-[#CBD5E1] rounded bg-white w-48"
+            />
+          </div>
+
+          {(filterDate || filterDoctorId || filterStatus || filterPatientQuery) && (
             <div className="flex items-end">
               <button
                 type="button"
@@ -275,6 +304,7 @@ export function AdminDashboardPage() {
                   setFilterDate('');
                   setFilterDoctorId('');
                   setFilterStatus('');
+                  setFilterPatientQuery('');
                 }}
                 className="px-2.5 py-1.5 text-xs text-[#52606D] hover:text-[#17212B] underline cursor-pointer"
               >
@@ -286,7 +316,7 @@ export function AdminDashboardPage() {
 
         {/* Mobile stacked appointment cards */}
         <div className="md:hidden space-y-2.5">
-          {appointments.map((a) => (
+          {filteredAppointments.map((a) => (
             <div key={a.id} className="surface-3d-row rounded-xl p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-sm font-semibold text-[#17212B]">
@@ -295,7 +325,13 @@ export function AdminDashboardPage() {
                 <StatusBadge status={a.status} />
               </div>
               <div className="text-xs text-[#52606D] space-y-0.5">
-                <div className="text-sm font-medium text-[#17212B]">{a.patientName}</div>
+                <div className="text-sm font-medium text-[#17212B]">
+                  {a.patientName}{' '}
+                  <span className="text-xs font-normal text-[#52606D]">
+                    (Patient #{a.patientId} · Booking #{a.id})
+                  </span>
+                </div>
+                {a.patientPhone && <div>Phone: {a.patientPhone}</div>}
                 <div>
                   {a.doctorName} · {a.specialtyName}
                 </div>
@@ -315,7 +351,7 @@ export function AdminDashboardPage() {
               )}
             </div>
           ))}
-          {appointments.length === 0 && (
+          {filteredAppointments.length === 0 && (
             <div className="surface-3d rounded-xl p-6 text-center text-sm text-[#52606D]">
               {apptsQuery.isLoading ? 'Loading appointments...' : 'No appointments match the current filters.'}
             </div>
@@ -335,16 +371,20 @@ export function AdminDashboardPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0]">
-              {appointments.map((a) => (
+              {filteredAppointments.map((a) => (
                 <tr key={a.id} className="hover:bg-[#F7F8FA]">
                   <td className="py-2.5 px-4 whitespace-nowrap">
                     <div className="font-medium text-[#17212B]">{formatClinicDate(a.localDate)}</div>
                     <div className="text-xs text-[#52606D]">
-                      {a.localStartTime} – {a.localEndTime}
+                      {a.localStartTime} – {a.localEndTime} · #{a.id}
                     </div>
                   </td>
                   <td className="py-2.5 px-4">
-                    <div className="text-[#17212B]">{a.patientName}</div>
+                    <div className="text-[#17212B]">
+                      {a.patientName}{' '}
+                      <span className="text-xs text-[#52606D]">(ID #{a.patientId})</span>
+                    </div>
+                    {a.patientPhone && <div className="text-xs text-[#52606D]">{a.patientPhone}</div>}
                     {a.reason && <div className="text-xs text-[#52606D] truncate max-w-[200px]">{a.reason}</div>}
                   </td>
                   <td className="py-2.5 px-4">
@@ -370,7 +410,7 @@ export function AdminDashboardPage() {
                   </td>
                 </tr>
               ))}
-              {appointments.length === 0 && (
+              {filteredAppointments.length === 0 && (
                 <tr>
                   <td colSpan={5} className="py-8 text-center text-sm text-[#52606D]">
                     {apptsQuery.isLoading ? 'Loading appointments...' : 'No appointments match the current filters.'}
