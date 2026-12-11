@@ -3,7 +3,8 @@ import { getPool, withTransaction } from '../../db/pool.js';
 import { AppError } from '../../lib/errors.js';
 import { addClinicDays, clinicLocalToUtc, toMysqlUtc, toUtcDate, utcToClinicDate, utcToClinicTime } from '../../lib/time.js';
 import { generateOpaqueToken, hashInvitationToken } from '../auth/auth.service.js';
-import type { AppointmentStatus } from '../appointments/appointments.service.js';
+import type { AppointmentStatus, PaymentMethod, PaymentStatus } from '../appointments/appointments.service.js';
+import { STANDARD_CONSULTATION_FEE_INR } from '../doctors/doctors.service.js';
 import { triggerServerlessEmailDrain } from '../../workers/emailWorker.js';
 
 export async function inviteDoctor(input: {
@@ -198,12 +199,13 @@ export async function updateDoctorProfile(
       specialty_name: string;
       qualification: string;
       consultation_room: string;
+      consultation_fee_inr: number | string;
       bio: string | null;
       is_bookable: number;
       full_name: string;
     }>(
       `SELECT dp.id, dp.specialty_id, s.name AS specialty_name, dp.qualification,
-              dp.consultation_room, dp.bio, dp.is_bookable, u.full_name
+              dp.consultation_room, dp.consultation_fee_inr, dp.bio, dp.is_bookable, u.full_name
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        JOIN specialties s ON s.id = dp.specialty_id
@@ -219,6 +221,7 @@ export async function updateDoctorProfile(
       specialtyName: String(d.specialty_name),
       qualification: String(d.qualification),
       consultationRoom: String(d.consultation_room),
+      consultationFeeInr: Number(d.consultation_fee_inr ?? STANDARD_CONSULTATION_FEE_INR),
       bio: d.bio ? String(d.bio) : null,
       isBookable: Boolean(d.is_bookable),
     };
@@ -234,6 +237,10 @@ interface AdminApptRow {
   doctor_name: string;
   specialty_name: string;
   consultation_room: string;
+  consultation_fee_inr: number | string;
+  payment_status: PaymentStatus;
+  payment_method: PaymentMethod;
+  payment_reference: string | null;
   slot_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
@@ -277,7 +284,9 @@ export async function listClinicAppointments(filters: {
   const { rows } = await pool.query<AdminApptRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.phone AS patient_phone,
             a.doctor_id, du.full_name AS doctor_name, s.name AS specialty_name,
-            dp.consultation_room, a.slot_id, a.starts_at_utc, a.ends_at_utc,
+            dp.consultation_room, a.consultation_fee_inr,
+            a.payment_status, a.payment_method, a.payment_reference,
+            a.slot_id, a.starts_at_utc, a.ends_at_utc,
             a.status, a.reason, a.cancellation_reason
      FROM appointments a
      JOIN users pu ON pu.id = a.patient_id
@@ -302,6 +311,10 @@ export async function listClinicAppointments(filters: {
       doctorName: r.doctor_name,
       specialtyName: r.specialty_name,
       consultationRoom: r.consultation_room,
+      consultationFeeInr: Number(r.consultation_fee_inr ?? STANDARD_CONSULTATION_FEE_INR),
+      paymentStatus: r.payment_status ?? 'PAID',
+      paymentMethod: r.payment_method ?? 'UPI',
+      paymentReference: r.payment_reference ?? null,
       slotId: Number(r.slot_id),
       startsAtUtc: startsAt.toISOString(),
       endsAtUtc: endsAt.toISOString(),

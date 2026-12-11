@@ -46,3 +46,11 @@ export function formatClinicDateTime(iso: string): string {
     hour12: true,
   }).format(new Date(iso));
 }
+
+export function formatInr(amount: number): string {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(amount);
+}

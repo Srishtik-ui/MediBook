@@ -13,6 +13,7 @@ import {
 } from '../../lib/time.js';
 import type { AuthUser } from '../../middleware/auth.js';
 import { triggerServerlessEmailDrain } from '../../workers/emailWorker.js';
+import { STANDARD_CONSULTATION_FEE_INR } from '../doctors/doctors.service.js';
 
 export type AppointmentStatus =
   | 'CONFIRMED'
@@ -20,6 +21,9 @@ export type AppointmentStatus =
   | 'RESCHEDULED'
   | 'COMPLETED'
   | 'NO_SHOW';
+
+export type PaymentStatus = 'PAID' | 'PAY_AT_CLINIC' | 'REFUNDED';
+export type PaymentMethod = 'UPI' | 'CARD' | 'NETBANKING' | 'PAY_AT_CLINIC';
 
 interface AppointmentViewRow {
   id: number | string;
@@ -31,6 +35,11 @@ interface AppointmentViewRow {
   doctor_name: string;
   specialty_name: string;
   consultation_room: string;
+  consultation_fee_inr: number | string;
+  payment_status: PaymentStatus;
+  payment_method: PaymentMethod;
+  payment_reference: string | null;
+  paid_at_utc: Date | string | null;
   slot_id: number | string;
   starts_at_utc: Date | string;
   ends_at_utc: Date | string;
@@ -51,6 +60,11 @@ export interface AppointmentDto {
   doctorName: string;
   specialtyName: string;
   consultationRoom: string;
+  consultationFeeInr: number;
+  paymentStatus: PaymentStatus;
+  paymentMethod: PaymentMethod;
+  paymentReference: string | null;
+  paidAtUtc: string | null;
   slotId: number;
   startsAtUtc: string;
   endsAtUtc: string;
@@ -77,6 +91,11 @@ function mapAppointmentRow(r: AppointmentViewRow): AppointmentDto {
     doctorName: r.doctor_name,
     specialtyName: r.specialty_name,
     consultationRoom: r.consultation_room,
+    consultationFeeInr: Number(r.consultation_fee_inr ?? STANDARD_CONSULTATION_FEE_INR),
+    paymentStatus: r.payment_status ?? 'PAID',
+    paymentMethod: r.payment_method ?? 'UPI',
+    paymentReference: r.payment_reference ?? null,
+    paidAtUtc: r.paid_at_utc ? toUtcDate(r.paid_at_utc).toISOString() : null,
     slotId: Number(r.slot_id),
     startsAtUtc: startsAt.toISOString(),
     endsAtUtc: endsAt.toISOString(),
@@ -100,7 +119,8 @@ async function fetchAppointmentDto(client: DbQueryClient, appointmentId: number)
   const { rows } = await client.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
-            s.name AS specialty_name, dp.consultation_room, a.slot_id,
+            s.name AS specialty_name, dp.consultation_room, a.consultation_fee_inr,
+            a.payment_status, a.payment_method, a.payment_reference, a.paid_at_utc, a.slot_id,
             a.starts_at_utc, a.ends_at_utc, a.status, a.reason, a.cancellation_reason,
             a.rescheduled_to_appointment_id, a.rescheduled_from_appointment_id, a.created_at
      FROM appointments a
@@ -190,6 +210,7 @@ interface DoctorLockRow {
   id: number | string;
   is_bookable: number;
   consultation_room: string;
+  consultation_fee_inr: number | string;
   doctor_name: string;
   specialty_name: string;
 }
@@ -198,11 +219,14 @@ export async function bookAppointment(input: {
   patientId: number;
   slotId: number;
   reason?: string;
+  paymentMethod?: PaymentMethod;
   idempotencyKey: string;
 }): Promise<{ statusCode: number; body: { appointment: AppointmentDto } }> {
+  const paymentMethod: PaymentMethod = input.paymentMethod ?? 'UPI';
   const canonicalPayload = {
     slotId: input.slotId,
     reason: (input.reason ?? '').trim(),
+    paymentMethod,
   };
   const requestHash = hashRequestPayload(canonicalPayload);
 
@@ -234,7 +258,8 @@ export async function bookAppointment(input: {
     }
 
     const { rows: docRows } = await client.query<DoctorLockRow>(
-      `SELECT dp.id, dp.is_bookable, dp.consultation_room, u.full_name AS doctor_name, s.name AS specialty_name
+      `SELECT dp.id, dp.is_bookable, dp.consultation_room, dp.consultation_fee_inr,
+              u.full_name AS doctor_name, s.name AS specialty_name
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        JOIN specialties s ON s.id = dp.specialty_id
@@ -247,6 +272,10 @@ export async function bookAppointment(input: {
     if (!doctor || !doctor.is_bookable) {
       throw new AppError(409, 'SLOT_UNAVAILABLE', 'Doctor is not currently accepting bookings');
     }
+    if (Number(doctor.consultation_fee_inr) !== STANDARD_CONSULTATION_FEE_INR) {
+      throw new AppError(400, 'INVALID_CONSULTATION_FEE', `Consultation fee must be ₹${STANDARD_CONSULTATION_FEE_INR}`);
+    }
+    const consultationFeeInr = STANDARD_CONSULTATION_FEE_INR;
 
     const { rows: slotRows } = await client.query<SlotLockRow>(
       `SELECT id, doctor_id, starts_at_utc, ends_at_utc, is_open, active_appointment_id
@@ -266,9 +295,19 @@ export async function bookAppointment(input: {
       throw new AppError(409, 'SLOT_UNAVAILABLE', 'Selected time slot is no longer available');
     }
 
+    const paymentStatus: PaymentStatus =
+      paymentMethod === 'PAY_AT_CLINIC' ? 'PAY_AT_CLINIC' : 'PAID';
+    const paymentReference = `${
+      paymentMethod === 'PAY_AT_CLINIC' ? 'MBCLINIC' : 'MBPAY'
+    }-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const paidAtUtc = paymentStatus === 'PAID' ? toMysqlUtc(new Date()) : null;
+
     const { rows: apptRows } = await client.query<{ id: string }>(
-      `INSERT INTO appointments (patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason)
-       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6)
+      `INSERT INTO appointments (
+         patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason,
+         consultation_fee_inr, payment_status, payment_method, payment_reference, paid_at_utc
+       )
+       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7, $8, $9, $10, $11)
        RETURNING id`,
       [
         input.patientId,
@@ -277,6 +316,11 @@ export async function bookAppointment(input: {
         toMysqlUtc(startsAt),
         toMysqlUtc(toUtcDate(slot.ends_at_utc)),
         canonicalPayload.reason,
+        consultationFeeInr,
+        paymentStatus,
+        paymentMethod,
+        paymentReference,
+        paidAtUtc,
       ],
     );
     const appointmentId = Number(apptRows[0]!.id);
@@ -289,7 +333,17 @@ export async function bookAppointment(input: {
     await client.query(
       `INSERT INTO appointment_events (appointment_id, actor_user_id, event_type, metadata_json)
        VALUES ($1, $2, 'BOOKED', $3::jsonb)`,
-      [appointmentId, input.patientId, JSON.stringify({ slotId: Number(slot.id) })],
+      [
+        appointmentId,
+        input.patientId,
+        JSON.stringify({
+          slotId: Number(slot.id),
+          consultationFeeInr,
+          paymentStatus,
+          paymentMethod,
+          paymentReference,
+        }),
+      ],
     );
 
     const { rows: patientRows } = await client.query<{ email: string; full_name: string }>(
@@ -316,6 +370,10 @@ export async function bookAppointment(input: {
           patientName,
           doctorName: doctor.doctor_name,
           localDateTime: formatClinicDateTime(startsAt),
+          consultationFeeInr,
+          paymentStatus,
+          paymentMethod,
+          paymentReference,
           myAppointmentsUrl,
           appointmentId,
         }),
@@ -351,6 +409,10 @@ interface AppointmentLockRow {
   ends_at_utc: Date | string;
   status: AppointmentStatus;
   reason: string;
+  payment_status?: PaymentStatus;
+  payment_method?: PaymentMethod;
+  payment_reference?: string | null;
+  paid_at_utc?: Date | string | null;
 }
 
 export async function rescheduleAppointment(input: {
@@ -418,7 +480,8 @@ export async function rescheduleAppointment(input: {
     // Lock doctor_profiles in ascending doctor_id order (FOR SHARE)
     const doctorIds = Array.from(new Set([oldDoctorId, newDoctorId])).sort((a, b) => a - b);
     const { rows: docRows } = await client.query<DoctorLockRow>(
-      `SELECT dp.id, dp.is_bookable, dp.consultation_room, u.full_name AS doctor_name, s.name AS specialty_name
+      `SELECT dp.id, dp.is_bookable, dp.consultation_room, dp.consultation_fee_inr,
+              u.full_name AS doctor_name, s.name AS specialty_name
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        JOIN specialties s ON s.id = dp.specialty_id
@@ -431,6 +494,10 @@ export async function rescheduleAppointment(input: {
     if (!targetDoctor || !targetDoctor.is_bookable) {
       throw new AppError(409, 'SLOT_UNAVAILABLE', 'Target doctor is not currently accepting bookings');
     }
+    if (Number(targetDoctor.consultation_fee_inr) !== STANDARD_CONSULTATION_FEE_INR) {
+      throw new AppError(400, 'INVALID_CONSULTATION_FEE', `Consultation fee must be ₹${STANDARD_CONSULTATION_FEE_INR}`);
+    }
+    const consultationFeeInr = STANDARD_CONSULTATION_FEE_INR;
 
     // Lock old and new slots in ascending ID order
     const oldSlotId = Number(existingAppt.slot_id);
@@ -453,7 +520,8 @@ export async function rescheduleAppointment(input: {
 
     // Re-lock and verify existing appointment
     const { rows: recheckedAppts } = await client.query<AppointmentLockRow>(
-      `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason
+      `SELECT id, patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc, status, reason,
+              payment_status, payment_method, payment_reference, paid_at_utc
        FROM appointments
        WHERE id = $1
        LIMIT 1
@@ -471,12 +539,19 @@ export async function rescheduleAppointment(input: {
     }
 
     const effectiveReason = canonicalPayload.reason ?? lockedOldAppt.reason;
+    const carriedPaymentStatus: PaymentStatus = lockedOldAppt.payment_status ?? 'PAID';
+    const carriedPaymentMethod: PaymentMethod = lockedOldAppt.payment_method ?? 'UPI';
+    const carriedPaymentReference = lockedOldAppt.payment_reference ?? null;
+    const carriedPaidAt = lockedOldAppt.paid_at_utc ? toMysqlUtc(toUtcDate(lockedOldAppt.paid_at_utc)) : null;
+
     const { rows: newApptRows } = await client.query<{ id: string }>(
       `INSERT INTO appointments (
          patient_id, doctor_id, slot_id, starts_at_utc, ends_at_utc,
-         status, reason, rescheduled_from_appointment_id
+         status, reason, consultation_fee_inr,
+         payment_status, payment_method, payment_reference, paid_at_utc,
+         rescheduled_from_appointment_id
        )
-       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7)
+       VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7, $8, $9, $10, $11, $12)
        RETURNING id`,
       [
         input.patientId,
@@ -485,6 +560,11 @@ export async function rescheduleAppointment(input: {
         toMysqlUtc(newStartsAt),
         toMysqlUtc(toUtcDate(newSlot.ends_at_utc)),
         effectiveReason,
+        consultationFeeInr,
+        carriedPaymentStatus,
+        carriedPaymentMethod,
+        carriedPaymentReference,
+        carriedPaidAt,
         lockedOldAppt.id,
       ],
     );
@@ -541,6 +621,7 @@ export async function rescheduleAppointment(input: {
           consultationRoom: targetDoctor.consultation_room,
           previousLocalDateTime: formatClinicDateTime(toUtcDate(lockedOldAppt.starts_at_utc)),
           localDateTime: formatClinicDateTime(newStartsAt),
+          consultationFeeInr,
           appointmentId: newAppointmentId,
         }),
         env.EMAIL_WORKER_MAX_ATTEMPTS,
@@ -628,6 +709,7 @@ export async function cancelAppointment(input: {
            cancellation_reason = $1,
            cancelled_by_user_id = $2,
            cancelled_at_utc = NOW(),
+           payment_status = CASE WHEN payment_status = 'PAID' THEN 'REFUNDED' ELSE payment_status END,
            updated_at = NOW()
        WHERE id = $3 AND status = 'CONFIRMED'`,
       [cancelReason, input.actor.userId, appt.id],
@@ -682,7 +764,8 @@ export async function listPatientAppointments(patientId: number): Promise<Appoin
   const { rows } = await pool.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
-            s.name AS specialty_name, dp.consultation_room, a.slot_id,
+            s.name AS specialty_name, dp.consultation_room, a.consultation_fee_inr,
+            a.payment_status, a.payment_method, a.payment_reference, a.paid_at_utc, a.slot_id,
             a.starts_at_utc, a.ends_at_utc, a.status, a.reason, a.cancellation_reason,
             a.rescheduled_to_appointment_id, a.rescheduled_from_appointment_id, a.created_at
      FROM appointments a
@@ -705,7 +788,8 @@ export async function listDoctorAgenda(doctorId: number, localDate: string): Pro
   const { rows } = await pool.query<AppointmentViewRow>(
     `SELECT a.id, a.patient_id, pu.full_name AS patient_name, pu.email AS patient_email,
             pu.phone AS patient_phone, a.doctor_id, du.full_name AS doctor_name,
-            s.name AS specialty_name, dp.consultation_room, a.slot_id,
+            s.name AS specialty_name, dp.consultation_room, a.consultation_fee_inr,
+            a.payment_status, a.payment_method, a.payment_reference, a.paid_at_utc, a.slot_id,
             a.starts_at_utc, a.ends_at_utc, a.status, a.reason, a.cancellation_reason,
             a.rescheduled_to_appointment_id, a.rescheduled_from_appointment_id, a.created_at
      FROM appointments a

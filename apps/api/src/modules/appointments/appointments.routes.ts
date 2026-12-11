@@ -17,6 +17,7 @@ const bookSchema = z
   .object({
     slotId: z.number().int().positive(),
     reason: z.string().max(500).optional(),
+    paymentMethod: z.enum(['UPI', 'CARD', 'NETBANKING', 'PAY_AT_CLINIC']).optional(),
   })
   .strict();
 
@@ -63,6 +64,7 @@ appointmentsRouter.post('/', requireRole('PATIENT'), bookingRateLimiter, async (
       patientId: req.auth!.userId,
       slotId: body.slotId,
       reason: body.reason,
+      paymentMethod: body.paymentMethod,
       idempotencyKey,
     });
     res.status(result.statusCode).json(result.body);

@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { StatusBadge } from '../components/StatusBadge';
 import { Tilt3DCard } from '../components/Tilt3DCard';
 import { ApiError, apiFetch } from '../lib/api';
-import { addDaysToDateStr, formatClinicDate, getTodayClinicDate } from '../lib/time';
+import { addDaysToDateStr, formatClinicDate, formatInr, getTodayClinicDate } from '../lib/time';
 
 interface AgendaAppointment {
   id: number;
@@ -19,6 +19,7 @@ interface AgendaAppointment {
   status: string;
   reason: string;
   consultationRoom: string;
+  consultationFeeInr?: number;
 }
 
 export function DoctorDashboardPage() {
@@ -217,6 +218,12 @@ export function DoctorDashboardPage() {
                         {selectedAppt.consultationRoom}
                       </div>
                     )}
+                    <div>
+                      <span className="font-medium text-[#17212B]">Fee:</span>{' '}
+                      <span className="font-semibold text-[#10847E]">
+                        {formatInr(selectedAppt.consultationFeeInr ?? 500)}
+                      </span>
+                    </div>
                     <div>
                       <span className="font-medium text-[#17212B]">Reason:</span>{' '}
                       {selectedAppt.reason || 'Not specified'}

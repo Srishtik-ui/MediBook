@@ -21,6 +21,7 @@ const inviteDoctorSchema = z
     specialtyId: z.number().int().positive(),
     qualification: z.string().trim().max(200).default(''),
     consultationRoom: z.string().trim().max(50).default(''),
+    consultationFeeInr: z.literal(500, { message: 'Every consultation must charge ₹500' }).optional(),
   })
   .strict();
 
@@ -29,6 +30,7 @@ const updateDoctorSchema = z
     specialtyId: z.number().int().positive().optional(),
     qualification: z.string().trim().max(200).optional(),
     consultationRoom: z.string().trim().max(50).optional(),
+    consultationFeeInr: z.literal(500, { message: 'Every consultation must charge ₹500' }).optional(),
     bio: z.string().trim().max(1000).nullable().optional(),
     isBookable: z.boolean().optional(),
   })

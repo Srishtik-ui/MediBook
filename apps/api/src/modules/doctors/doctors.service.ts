@@ -10,6 +10,8 @@ import {
 } from '../../lib/time.js';
 import { regenerateDoctorSlotsInTx } from '../availability/slotGenerator.service.js';
 
+export const STANDARD_CONSULTATION_FEE_INR = 500;
+
 interface SpecialtyRow {
   id: number | string;
   name: string;
@@ -25,6 +27,7 @@ interface DoctorDirectoryRow {
   specialty_slug: string;
   qualification: string;
   consultation_room: string;
+  consultation_fee_inr: number | string;
   bio: string | null;
   is_bookable: number;
   next_available_utc: Date | string | null;
@@ -95,6 +98,7 @@ export async function searchDoctors(filters: {
             s.slug AS specialty_slug,
             dp.qualification,
             dp.consultation_room,
+            dp.consultation_fee_inr,
             dp.bio,
             dp.is_bookable,
             (
@@ -123,6 +127,7 @@ export async function searchDoctors(filters: {
     },
     qualification: r.qualification,
     consultationRoom: r.consultation_room,
+    consultationFeeInr: Number(r.consultation_fee_inr ?? STANDARD_CONSULTATION_FEE_INR),
     bio: r.bio,
     isBookable: Boolean(r.is_bookable),
     nextAvailableUtc: r.next_available_utc
@@ -144,6 +149,7 @@ export async function getDoctorById(doctorId: number) {
             s.slug AS specialty_slug,
             dp.qualification,
             dp.consultation_room,
+            dp.consultation_fee_inr,
             dp.bio,
             dp.is_bookable,
             (
@@ -177,6 +183,7 @@ export async function getDoctorById(doctorId: number) {
     },
     qualification: r.qualification,
     consultationRoom: r.consultation_room,
+    consultationFeeInr: Number(r.consultation_fee_inr ?? STANDARD_CONSULTATION_FEE_INR),
     bio: r.bio,
     isBookable: Boolean(r.is_bookable),
     nextAvailableUtc: r.next_available_utc

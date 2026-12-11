@@ -55,6 +55,14 @@ export function renderEmailTemplate(
       const localDateTime = String(payload.localDateTime ?? '');
       const myAppointmentsUrl = String(payload.myAppointmentsUrl ?? '');
       const appointmentId = String(payload.appointmentId ?? '');
+      const consultationFeeInr =
+        payload.consultationFeeInr !== undefined ? Number(payload.consultationFeeInr) : 500;
+      const paymentStatus = String(payload.paymentStatus ?? 'PAID');
+      const paymentMethod = String(payload.paymentMethod ?? 'UPI');
+      const paymentReference = payload.paymentReference ? String(payload.paymentReference) : '';
+      const paymentSummary = `${paymentStatus} via ${paymentMethod}${
+        paymentReference ? ` (Ref: ${paymentReference})` : ''
+      }`;
       return {
         text: [
           `Hello ${patientName},`,
@@ -63,6 +71,7 @@ export function renderEmailTemplate(
           `Reference: #${appointmentId}`,
           `Doctor: ${doctorName}`,
           `Date & Time: ${localDateTime} (Asia/Kolkata)`,
+          `Consultation Fee: ₹${consultationFeeInr} (INR) · ${paymentSummary}`,
           myAppointmentsUrl ? `Manage your visit in My Appointments: ${myAppointmentsUrl}` : '',
         ]
           .filter(Boolean)
@@ -76,6 +85,7 @@ export function renderEmailTemplate(
               <p style="margin:4px 0;"><strong>Reference:</strong> #${escapeHtml(appointmentId)}</p>
               <p style="margin:4px 0;"><strong>Doctor:</strong> ${escapeHtml(doctorName)}</p>
               <p style="margin:4px 0;"><strong>Date &amp; Time:</strong> ${escapeHtml(localDateTime)} (Asia/Kolkata)</p>
+              <p style="margin:4px 0;"><strong>Consultation Fee:</strong> ₹${escapeHtml(consultationFeeInr)} (INR) · ${escapeHtml(paymentSummary)}</p>
             </div>
             ${
               myAppointmentsUrl
@@ -95,6 +105,8 @@ export function renderEmailTemplate(
       const previousLocalDateTime = String(payload.previousLocalDateTime ?? '');
       const localDateTime = String(payload.localDateTime ?? '');
       const appointmentId = String(payload.appointmentId ?? '');
+      const consultationFeeInr =
+        payload.consultationFeeInr !== undefined ? Number(payload.consultationFeeInr) : 500;
       return {
         text: [
           `Hello ${patientName},`,
@@ -104,6 +116,7 @@ export function renderEmailTemplate(
           `Doctor: ${doctorName} (${specialtyName})`,
           `Previous Time: ${previousLocalDateTime} (Asia/Kolkata)`,
           `New Time: ${localDateTime} (Asia/Kolkata)`,
+          `Consultation Fee: ₹${consultationFeeInr} (INR)`,
           consultationRoom ? `Room: ${consultationRoom}` : '',
         ]
           .filter(Boolean)
@@ -118,6 +131,7 @@ export function renderEmailTemplate(
               <p style="margin:4px 0;"><strong>Doctor:</strong> ${escapeHtml(doctorName)} (${escapeHtml(specialtyName)})</p>
               <p style="margin:4px 0;"><strong>Previous Time:</strong> ${escapeHtml(previousLocalDateTime)} IST</p>
               <p style="margin:4px 0;"><strong>New Time:</strong> ${escapeHtml(localDateTime)} IST</p>
+              <p style="margin:4px 0;"><strong>Consultation Fee:</strong> ₹${escapeHtml(consultationFeeInr)} (INR)</p>
               ${consultationRoom ? `<p style="margin:4px 0;"><strong>Location:</strong> ${escapeHtml(consultationRoom)}</p>` : ''}
             </div>
           </div>

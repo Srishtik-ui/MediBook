@@ -159,8 +159,20 @@ describe('MediBook API integration', () => {
   });
 
   it('enforces idempotency on booking and rejects conflicting payloads', async () => {
+    const docsRes = await request(app).get('/api/v1/doctors');
+    expect(docsRes.status).toBe(200);
+    expect(docsRes.body.doctors.length).toBeGreaterThan(0);
+    expect(docsRes.body.doctors.every((d: { consultationFeeInr: number }) => d.consultationFeeInr === 500)).toBe(true);
+
+    const badFeeRes = await request(app)
+      .patch(`/api/v1/admin/doctors/${doctor1Id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ consultationFeeInr: 750 });
+    expect(badFeeRes.status).toBe(400);
+
     const slotsRes = await request(app).get(`/api/v1/doctors/${doctor1Id}/slots`);
     expect(slotsRes.status).toBe(200);
+    expect(slotsRes.body.doctor.consultationFeeInr).toBe(500);
     const slotId = slotsRes.body.slots[0].id as number;
     const key = `idem-book-${crypto.randomUUID()}`;
 
@@ -168,8 +180,12 @@ describe('MediBook API integration', () => {
       .post('/api/v1/appointments')
       .set('Authorization', `Bearer ${patient1Token}`)
       .set('Idempotency-Key', key)
-      .send({ slotId, reason: 'Annual checkup' });
+      .send({ slotId, reason: 'Annual checkup', paymentMethod: 'CARD' });
     expect(first.status).toBe(201);
+    expect(first.body.appointment.consultationFeeInr).toBe(500);
+    expect(first.body.appointment.paymentStatus).toBe('PAID');
+    expect(first.body.appointment.paymentMethod).toBe('CARD');
+    expect(first.body.appointment.paymentReference).toMatch(/^MBPAY-/);
     const apptId = first.body.appointment.id;
 
     // Replay with exact same payload returns same appointment
@@ -177,7 +193,7 @@ describe('MediBook API integration', () => {
       .post('/api/v1/appointments')
       .set('Authorization', `Bearer ${patient1Token}`)
       .set('Idempotency-Key', key)
-      .send({ slotId, reason: 'Annual checkup' });
+      .send({ slotId, reason: 'Annual checkup', paymentMethod: 'CARD' });
     expect(retry.status).toBe(201);
     expect(retry.body.appointment.id).toBe(apptId);
 

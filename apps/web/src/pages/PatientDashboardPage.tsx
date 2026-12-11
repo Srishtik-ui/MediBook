@@ -20,7 +20,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { Tilt3DCard } from '../components/Tilt3DCard';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
-import { formatClinicDate } from '../lib/time';
+import { formatClinicDate, formatInr } from '../lib/time';
 
 interface Appointment {
   id: number;
@@ -28,6 +28,10 @@ interface Appointment {
   doctorName: string;
   specialtyName: string;
   consultationRoom: string;
+  consultationFeeInr?: number;
+  paymentStatus?: 'PAID' | 'PAY_AT_CLINIC' | 'REFUNDED';
+  paymentMethod?: string;
+  paymentReference?: string | null;
   startsAtUtc: string;
   endsAtUtc: string;
   localDate: string;
@@ -312,9 +316,21 @@ export function PatientDashboardPage() {
                       </div>
 
                       {nextAppointment.consultationRoom && (
-                        <div className="inline-flex items-center gap-1.5 text-xs text-[#4F585E]">
-                          <MapPin className="w-3.5 h-3.5 text-[#10847E]" />
-                          <span>Consultation Room: {nextAppointment.consultationRoom}</span>
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#4F585E]">
+                          <span className="inline-flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-[#10847E]" />
+                            <span>Consultation Room: {nextAppointment.consultationRoom}</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#007F56] border border-[#A7F3D0] font-semibold">
+                            {nextAppointment.paymentStatus === 'PAY_AT_CLINIC'
+                              ? `Pay at Clinic · ${formatInr(nextAppointment.consultationFeeInr ?? 500)}`
+                              : `Paid ${formatInr(nextAppointment.consultationFeeInr ?? 500)} · ${nextAppointment.paymentMethod ?? 'UPI'}`}
+                          </span>
+                          {nextAppointment.paymentReference && (
+                            <span className="text-[11px] text-[#4F585E]">
+                              Ref: {nextAppointment.paymentReference}
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -402,7 +418,10 @@ export function PatientDashboardPage() {
                             {a.specialtyName}
                             {a.consultationRoom ? ` · ${a.consultationRoom}` : ''} ·{' '}
                             {formatClinicDate(a.localDate)} · {a.localStartTime} – {a.localEndTime}{' '}
-                            IST
+                            IST ·{' '}
+                            <span className="font-semibold text-[#10847E]">
+                              {formatInr(a.consultationFeeInr ?? 500)}
+                            </span>
                           </p>
                         </div>
                       </div>
@@ -510,7 +529,12 @@ export function PatientDashboardPage() {
                             {a.specialtyName}
                             {a.consultationRoom ? ` · ${a.consultationRoom}` : ''} ·{' '}
                             {formatClinicDate(a.localDate)} · {a.localStartTime} – {a.localEndTime}{' '}
-                            IST
+                            IST ·{' '}
+                            <span className="font-semibold text-[#10847E]">
+                              {formatInr(a.consultationFeeInr ?? 500)}
+                            </span>
+                            {a.paymentStatus && ` (${a.paymentStatus})`}
+                            {a.paymentReference ? ` · Ref: ${a.paymentReference}` : ''}
                           </p>
                           {a.reason && (
                             <p className="text-xs text-[#52606D]">Reason: {a.reason}</p>
@@ -595,6 +619,10 @@ export function PatientDashboardPage() {
                     </div>
                   </>
                 )}
+                <div className="flex items-center justify-between gap-2 py-1 border-b border-[#F1F5F9]">
+                  <dt className="text-[#52606D]">Consultation Fee</dt>
+                  <dd className="font-semibold text-[#10847E]">₹500 / consultation</dd>
+                </div>
                 <div className="flex items-center justify-between gap-2 py-1 border-b border-[#F1F5F9]">
                   <dt className="text-[#52606D]">Consultation Length</dt>
                   <dd className="font-medium text-[#17212B]">30 minutes (In-person)</dd>

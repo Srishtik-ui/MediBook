@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserPlus, X } from 'lucide-react';
 import { StatusBadge } from '../components/StatusBadge';
 import { ApiError, apiFetch } from '../lib/api';
-import { formatClinicDate } from '../lib/time';
+import { formatClinicDate, formatInr } from '../lib/time';
 
 interface Specialty {
   id: number;
@@ -17,6 +17,7 @@ interface AdminDoctor {
   specialty: Specialty;
   qualification: string;
   consultationRoom: string;
+  consultationFeeInr?: number;
   bio: string | null;
   isBookable: boolean;
 }
@@ -39,6 +40,7 @@ interface AdminAppointment {
   doctorId: number;
   doctorName: string;
   specialtyName: string;
+  consultationFeeInr?: number;
   localDate: string;
   localStartTime: string;
   localEndTime: string;
@@ -389,7 +391,9 @@ export function AdminDashboardPage() {
                   </td>
                   <td className="py-2.5 px-4">
                     <div className="text-[#17212B]">{a.doctorName}</div>
-                    <div className="text-xs text-[#52606D]">{a.specialtyName}</div>
+                    <div className="text-xs text-[#52606D]">
+                      {a.specialtyName} · {formatInr(a.consultationFeeInr ?? 500)}
+                    </div>
                   </td>
                   <td className="py-2.5 px-4">
                     <StatusBadge status={a.status} />
@@ -451,7 +455,10 @@ export function AdminDashboardPage() {
                 </div>
                 <p className="text-xs text-[#52606D] mt-0.5">
                   {d.qualification}
-                  {d.consultationRoom ? ` · ${d.consultationRoom}` : ''}
+                  {d.consultationRoom ? ` · ${d.consultationRoom}` : ''} · Fee:{' '}
+                  <span className="font-semibold text-[#10847E]">
+                    {formatInr(d.consultationFeeInr ?? 500)}
+                  </span>
                 </p>
               </div>
               <div className="flex items-center gap-2">
