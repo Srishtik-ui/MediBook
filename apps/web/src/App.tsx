@@ -9,8 +9,10 @@ import { BookingPage } from './pages/BookingPage';
 import { DoctorDashboardPage } from './pages/DoctorDashboardPage';
 import { DoctorDirectoryPage } from './pages/DoctorDirectoryPage';
 import { DoctorSchedulePage } from './pages/DoctorSchedulePage';
+import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
 import { LoginPage } from './pages/LoginPage';
 import { PatientDashboardPage } from './pages/PatientDashboardPage';
+import { PrivacyPage } from './pages/PrivacyPage';
 import { RegisterPage } from './pages/RegisterPage';
 
 const queryClient = new QueryClient({
@@ -33,6 +35,8 @@ export function App() {
               <Route path="/doctors/:doctorId/book" element={<BookingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/privacy" element={<PrivacyPage />} />
               <Route path="/accept-invite" element={<AcceptInvitePage />} />
 
               <Route

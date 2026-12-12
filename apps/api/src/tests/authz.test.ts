@@ -20,6 +20,19 @@ async function loginAs(email: string, password: string) {
   return { token: res.body.accessToken as string, cookies, user: res.body.user };
 }
 
+function makeTestPhone(): string {
+  return `+9197${String(crypto.randomInt(10000000, 99999999))}`;
+}
+
+async function registerPatient(input: {
+  email: string;
+  password: string;
+  fullName: string;
+  phone: string;
+}) {
+  return request(app).post('/api/v1/auth/register').send(input);
+}
+
 describe('MediBook authorization, ownership, and session matrix', () => {
   const runId = crypto.randomUUID().slice(0, 8);
   const p1Email = `authz.p1.${runId}@medibook.local`;
@@ -27,6 +40,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
   const doc1Email = `authz.d1.${runId}@medibook.local`;
   const doc2Email = `authz.d2.${runId}@medibook.local`;
   const createdUserEmails = [p1Email, p2Email, doc1Email, doc2Email];
+  const createdPhones: string[] = [];
 
   let adminToken = '';
   let p1Token = '';
@@ -48,19 +62,25 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     const adminAuth = await loginAs('admin@medibook.local', 'AdminPassword123!');
     adminToken = adminAuth.token;
 
-    const p1Res = await request(app).post('/api/v1/auth/register').send({
+    const p1Phone = makeTestPhone();
+    const p2Phone = makeTestPhone();
+    createdPhones.push(p1Phone, p2Phone);
+
+    const p1Res = await registerPatient({
       email: p1Email,
       password: 'TestPassword123!',
       fullName: 'Authz Patient One',
+      phone: p1Phone,
     });
     expect(p1Res.status).toBe(201);
     expect(p1Res.body.user.role).toBe('PATIENT');
     p1Token = p1Res.body.accessToken as string;
 
-    const p2Res = await request(app).post('/api/v1/auth/register').send({
+    const p2Res = await registerPatient({
       email: p2Email,
       password: 'TestPassword123!',
       fullName: 'Authz Patient Two',
+      phone: p2Phone,
     });
     expect(p2Res.status).toBe(201);
     p2Token = p2Res.body.accessToken as string;
@@ -185,6 +205,7 @@ describe('MediBook authorization, ownership, and session matrix', () => {
     );
     await pool.query('DELETE FROM email_outbox WHERE recipient_email = ANY($1::text[])', [createdUserEmails]);
     await pool.query('DELETE FROM doctor_invitations WHERE email = ANY($1::text[])', [createdUserEmails]);
+    await pool.query('DELETE FROM phone_otp_challenges WHERE phone = ANY($1::text[])', [createdPhones]);
     await pool.query('DELETE FROM users WHERE email = ANY($1::text[])', [createdUserEmails]);
     await closePool();
   });
@@ -434,12 +455,15 @@ describe('MediBook authorization, ownership, and session matrix', () => {
   it('revokes access immediately on logout, refresh reuse, expiry, role change, and enforces production guards', async () => {
     const pool = getPool();
     const sessionEmail = `sess.${runId}@medibook.local`;
+    const sessionPhone = makeTestPhone();
     createdUserEmails.push(sessionEmail);
+    createdPhones.push(sessionPhone);
 
-    const reg = await request(app).post('/api/v1/auth/register').send({
+    const reg = await registerPatient({
       email: sessionEmail,
       password: 'TestPassword123!',
       fullName: 'Session Test',
+      phone: sessionPhone,
     });
     expect(reg.status).toBe(201);
     const regCookies = (reg.headers['set-cookie'] as unknown as string[]) ?? [];

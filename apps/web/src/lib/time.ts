@@ -9,6 +9,29 @@ export function getTodayClinicDate(): string {
   }).format(new Date());
 }
 
+/**
+ * Converts a UTC ISO timestamp into the YYYY-MM-DD calendar date in Asia/Kolkata.
+ */
+export function getClinicDateFromUtc(iso: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: CLINIC_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(iso));
+}
+
+export function isValidClinicDateInRange(
+  value: string | null,
+  minDate: string,
+  maxDate: string,
+): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  return value >= minDate && value <= maxDate;
+}
+
 export function addDaysToDateStr(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + days));

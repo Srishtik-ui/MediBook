@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Building2,
   Calendar,
+  CheckCircle2,
   Clock,
   CreditCard,
   IndianRupee,
@@ -11,6 +12,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  UserPlus,
   Wallet,
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -18,7 +20,20 @@ import { Clinic3DRoomCard } from '../components/Clinic3DRoomCard';
 import { Tilt3DCard } from '../components/Tilt3DCard';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiFetch } from '../lib/api';
-import { addDaysToDateStr, formatClinicDate, formatInr, getTodayClinicDate } from '../lib/time';
+import {
+  buildBookingReturnPath,
+  clearPendingBooking,
+  readPendingBooking,
+  savePendingBooking,
+  type PendingBookingContext,
+} from '../lib/bookingHandoff';
+import {
+  addDaysToDateStr,
+  formatClinicDate,
+  formatInr,
+  getTodayClinicDate,
+  isValidClinicDateInRange,
+} from '../lib/time';
 
 interface DoctorDetail {
   id: number;
@@ -72,11 +87,52 @@ export function BookingPage() {
   const queryClient = useQueryClient();
 
   const today = useMemo(() => getTodayClinicDate(), []);
-  const [selectedDate, setSelectedDate] = useState<string>(today);
+  const maxDate = useMemo(() => addDaysToDateStr(today, 29), [today]);
+
+  const pendingBooking = useMemo(() => {
+    const numericDocId = Number(doctorId);
+    const stored = readPendingBooking();
+    if (stored && stored.doctorId === numericDocId) return stored;
+    return null;
+  }, [doctorId]);
+
+  const initialDate = useMemo(() => {
+    const dateParam = searchParams.get('date');
+    if (isValidClinicDateInRange(dateParam, today, maxDate)) {
+      return dateParam;
+    }
+    if (pendingBooking && isValidClinicDateInRange(pendingBooking.selectedDate, today, maxDate)) {
+      return pendingBooking.selectedDate;
+    }
+    return today;
+  }, [searchParams, pendingBooking, today, maxDate]);
+
+  const initialRestoredSlotId = useMemo(() => {
+    const slotParam = searchParams.get('slot');
+    const parsed = slotParam ? Number(slotParam) : NaN;
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    if (pendingBooking && pendingBooking.selectedDate === initialDate) {
+      return pendingBooking.slotId;
+    }
+    return null;
+  }, [searchParams, pendingBooking, initialDate]);
+
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
   const [slotTakenError, setSlotTakenError] = useState<string | null>(null);
+  const [restoredNotice, setRestoredNotice] = useState<string | null>(null);
+  const [freshRestoreKey, setFreshRestoreKey] = useState<string | null>(null);
+  const restoredHandledRef = useRef(false);
+  const routeKey = `${doctorId ?? ''}|${searchParams.get('date') ?? ''}|${searchParams.get('slot') ?? ''}`;
+  const lastRouteKeyRef = useRef(routeKey);
+  const slotButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const restoreKey =
+    initialRestoredSlotId !== null
+      ? `${doctorId ?? ''}:${initialDate}:${initialRestoredSlotId}`
+      : null;
 
   // Payment gateway checkout state
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
@@ -96,16 +152,84 @@ export function BookingPage() {
         `/doctors/${doctorId}/slots?date=${selectedDate}`,
       ),
     enabled: Boolean(doctorId),
-    placeholderData: keepPreviousData,
+    staleTime: restoreKey ? 0 : undefined,
+    refetchOnMount: restoreKey ? 'always' : true,
   });
+  const { refetch: refetchSlots } = slotsQuery;
+
+  useEffect(() => {
+    if (lastRouteKeyRef.current === routeKey) return;
+    lastRouteKeyRef.current = routeKey;
+    restoredHandledRef.current = false;
+    setSelectedDate(initialDate);
+    setSelectedSlotId(null);
+    setSlotTakenError(null);
+    setRestoredNotice(null);
+    setPaymentFormError(null);
+    setFreshRestoreKey(null);
+    setIdempotencyKey(crypto.randomUUID());
+  }, [routeKey, initialDate]);
+
+  useEffect(() => {
+    if (!restoreKey) return;
+    let active = true;
+    void refetchSlots().finally(() => {
+      if (active) setFreshRestoreKey(restoreKey);
+    });
+    return () => {
+      active = false;
+    };
+  }, [restoreKey, refetchSlots]);
+
+  useEffect(() => {
+    if (
+      !restoreKey ||
+      initialRestoredSlotId === null ||
+      freshRestoreKey !== restoreKey ||
+      restoredHandledRef.current ||
+      slotsQuery.isPending ||
+      slotsQuery.isFetching ||
+      !slotsQuery.data
+    ) {
+      return;
+    }
+    restoredHandledRef.current = true;
+    const matched = slotsQuery.data.slots.find((s) => s.id === initialRestoredSlotId);
+    if (matched) {
+      setSelectedSlotId(matched.id);
+      if (user?.role === 'PATIENT') {
+        setRestoredNotice(
+          `Your selected slot (${matched.localStartTime} – ${matched.localEndTime} IST) is available — complete your booking below.`,
+        );
+      }
+    } else {
+      setSelectedSlotId(null);
+      setSlotTakenError(
+        'Your previously selected slot is no longer available. Please choose another available time below.',
+      );
+    }
+    clearPendingBooking();
+  }, [
+    restoreKey,
+    freshRestoreKey,
+    initialRestoredSlotId,
+    slotsQuery.isPending,
+    slotsQuery.isFetching,
+    slotsQuery.data,
+    user?.role,
+  ]);
 
   const dateChoices = useMemo(() => {
     const days: string[] = [];
     for (let i = 0; i < 14; i++) {
       days.push(addDaysToDateStr(today, i));
     }
+    if (!days.includes(selectedDate)) {
+      days.push(selectedDate);
+      days.sort();
+    }
     return days;
-  }, [today]);
+  }, [today, selectedDate]);
 
   const selectedSlot = useMemo(
     () => slotsQuery.data?.slots.find((s) => s.id === selectedSlotId) ?? null,
@@ -185,15 +309,43 @@ export function BookingPage() {
 
   const handleSlotSelect = (slotId: number) => {
     setSlotTakenError(null);
+    setRestoredNotice(null);
     setPaymentFormError(null);
     setSelectedSlotId(slotId);
     setIdempotencyKey(crypto.randomUUID());
+  };
+
+  const handleSlotKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+    slotList: SlotItem[],
+  ) => {
+    if (slotList.length === 0) return;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % slotList.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + slotList.length) % slotList.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = slotList.length - 1;
+    }
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const targetSlot = slotList[nextIndex];
+      if (targetSlot) {
+        handleSlotSelect(targetSlot.id);
+        slotButtonRefs.current[nextIndex]?.focus();
+      }
+    }
   };
 
   const handleDateChange = (dateStr: string) => {
     setSelectedDate(dateStr);
     setSelectedSlotId(null);
     setSlotTakenError(null);
+    setRestoredNotice(null);
     setPaymentFormError(null);
     setIdempotencyKey(crypto.randomUUID());
   };
@@ -339,13 +491,23 @@ export function BookingPage() {
 
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
-              <h3 className="text-sm font-medium text-[#30363C]">
+              <h3 id="slot-picker-heading" className="text-sm font-medium text-[#30363C]">
                 2. Select an available 30-minute slot
               </h3>
-              {slotsQuery.isFetching && (
-                <span className="text-xs text-[#4F585E]">Updating times...</span>
+              {slotsQuery.isFetching && !slotsQuery.isPending && (
+                <span className="text-xs text-[#4F585E]">Refreshing availability...</span>
               )}
             </div>
+
+            {restoredNotice && (
+              <div
+                role="status"
+                className="mb-3 p-3 rounded-xl bg-[#EEF9F8] border border-[#A4D8D6] text-xs sm:text-sm text-[#0E746F] flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{restoredNotice}</span>
+              </div>
+            )}
 
             {slotTakenError && (
               <div
@@ -356,7 +518,11 @@ export function BookingPage() {
               </div>
             )}
 
-            {!doctor.isBookable ? (
+            {slotsQuery.isPending ? (
+              <div className="p-6 rounded-xl bg-[#F4F7FB] border border-[#DCE3EB] text-center text-sm text-[#4F585E]">
+                Loading available times for {formatClinicDate(selectedDate)}...
+              </div>
+            ) : !doctor.isBookable ? (
               <p className="text-sm text-[#4F585E] py-4">
                 This doctor is currently not accepting new online bookings.
               </p>
@@ -365,16 +531,26 @@ export function BookingPage() {
                 No available slots on {formatClinicDate(selectedDate)}. Please pick another date.
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                {slots.map((slot) => {
+              <div
+                role="radiogroup"
+                aria-labelledby="slot-picker-heading"
+                className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2"
+              >
+                {slots.map((slot, index) => {
                   const selected = slot.id === selectedSlotId;
                   return (
                     <button
                       key={slot.id}
+                      ref={(el) => {
+                        slotButtonRefs.current[index] = el;
+                      }}
                       type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      tabIndex={selected || (selectedSlotId === null && index === 0) ? 0 : -1}
                       onClick={() => handleSlotSelect(slot.id)}
-                      aria-pressed={selected}
-                      className={`px-3 py-2 rounded-xl text-sm font-medium cursor-pointer ${
+                      onKeyDown={(e) => handleSlotKeyDown(e, index, slots)}
+                      className={`px-3 py-2 rounded-xl text-sm font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10847E] ${
                         selected
                           ? 'btn-3d-primary'
                           : 'btn-3d-secondary hover:border-[#10847E]'
@@ -388,25 +564,110 @@ export function BookingPage() {
             )}
           </div>
 
-          {selectedSlot && (
-            <div className="pt-4 border-t border-[#E2E8F0] space-y-5">
-              <div>
-                <label htmlFor="visit-reason" className="block text-sm font-medium text-[#30363C]">
-                  3. Reason for visit (optional)
-                </label>
-                <input
-                  id="visit-reason"
-                  type="text"
-                  maxLength={500}
-                  value={reason}
-                  onChange={(e) => {
-                    setReason(e.target.value);
-                    setIdempotencyKey(crypto.randomUUID());
-                  }}
-                  placeholder="e.g., Follow-up consultation, fever, routine checkup"
-                  className="mt-1 w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-xl"
-                />
-              </div>
+          {selectedSlot &&
+            (() => {
+              const pendingContext: PendingBookingContext = {
+                doctorId: doctor.id,
+                doctorName: doctor.fullName,
+                specialtyName: doctor.specialty.name,
+                consultationRoom: doctor.consultationRoom,
+                feeInr: doctorFee,
+                selectedDate: selectedSlot.localDate,
+                slotId: selectedSlot.id,
+                slotLabel: `${selectedSlot.localStartTime} – ${selectedSlot.localEndTime}`,
+              };
+              const returnPath = buildBookingReturnPath(pendingContext);
+
+              if (user?.role !== 'PATIENT') {
+                return (
+                  <div className="pt-4 border-t border-[#E2E8F0] space-y-4">
+                    <div className="rounded-2xl border border-[#A4D8D6] bg-[#EEF9F8]/70 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-[#10847E]">
+                            3. Review &amp; Sign In to Complete Booking
+                          </p>
+                          <h3 className="mt-1 text-base font-bold text-[#1E293B]">
+                            {doctor.fullName} · {doctor.specialty.name}
+                          </h3>
+                          <p className="text-xs sm:text-sm text-[#4F585E] mt-0.5">
+                            {formatClinicDate(selectedSlot.localDate)} ·{' '}
+                            {selectedSlot.localStartTime} – {selectedSlot.localEndTime} IST ·{' '}
+                            {doctor.consultationRoom}
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-2xl font-extrabold text-[#1E293B]">
+                            {formatInr(doctorFee)}
+                          </div>
+                          <div className="text-[11px] font-semibold text-[#007F56]">
+                            ₹0 CONVENIENCE FEE
+                          </div>
+                        </div>
+                      </div>
+
+                      {!user ? (
+                        <>
+                          <p className="text-xs text-[#4F585E] leading-relaxed">
+                            Sign in or create a patient account to enter your optional visit reason
+                            and complete checkout. Your selected doctor, date, and slot will stay
+                            preserved.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <Link
+                              to="/login"
+                              state={{ from: returnPath, bookingContext: pendingContext }}
+                              onClick={() => savePendingBooking(pendingContext)}
+                              className="inline-flex items-center justify-center px-5 py-2.5 text-sm font-semibold rounded-xl text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20] hover:from-[#262C33] hover:to-[#0F1216] shadow-sm"
+                            >
+                              Sign in to book
+                            </Link>
+                            <Link
+                              to="/register"
+                              state={{ from: returnPath, bookingContext: pendingContext }}
+                              onClick={() => savePendingBooking(pendingContext)}
+                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-semibold rounded-xl bg-white text-[#10847E] border border-[#A4D8D6] hover:bg-[#F8FAFC]"
+                            >
+                              <UserPlus className="w-4 h-4" />
+                              <span>Create patient account</span>
+                            </Link>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-xs text-[#991B1B] bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-3">
+                          You are currently signed in with a {user.role.toLowerCase()} account.
+                          Sign in with a patient account to complete this booking.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="pt-4 border-t border-[#E2E8F0] space-y-5">
+                  <div>
+                    <label htmlFor="visit-reason" className="block text-sm font-medium text-[#30363C]">
+                      3. Reason for visit (optional)
+                    </label>
+                    <input
+                      id="visit-reason"
+                      type="text"
+                      maxLength={500}
+                      aria-describedby="visit-reason-privacy"
+                      value={reason}
+                      onChange={(e) => {
+                        setReason(e.target.value);
+                        setIdempotencyKey(crypto.randomUUID());
+                      }}
+                      placeholder="e.g., Follow-up consultation, fever, routine checkup"
+                      className="mt-1 w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-xl"
+                    />
+                    <p id="visit-reason-privacy" className="mt-1.5 text-xs text-[#4F585E]">
+                      Visible only to your consulting doctor and authorized clinic staff to prepare
+                      for your visit.
+                    </p>
+                  </div>
 
               {/* Step 4: Payment Gateway Card (Clean Reference Layout) */}
               <div className="space-y-2.5">
@@ -475,6 +736,8 @@ export function BookingPage() {
                               <button
                                 key={m.id}
                                 type="button"
+                                role="radio"
+                                aria-checked={active}
                                 onClick={() => {
                                   setPaymentMethod(m.id);
                                   setPaymentFormError(null);
@@ -637,36 +900,22 @@ export function BookingPage() {
                         </div>
                       </div>
 
-                      {user?.role === 'PATIENT' ? (
-                        <button
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={handlePayAndConfirm}
-                          className="px-6 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20] hover:from-[#262C33] hover:to-[#0F1216] shadow-[0_6px_14px_rgba(23,27,32,0.22),inset_0_1px_0_rgba(255,255,255,0.2)] disabled:opacity-60 cursor-pointer shrink-0"
-                        >
-                          {authorizingGateway
-                            ? 'Processing Payment...'
-                            : bookingMutation.isPending
-                              ? 'Confirming Booking...'
-                              : isReschedule
-                                ? 'Confirm Reschedule'
-                                : paymentMethod === 'PAY_AT_CLINIC'
-                                  ? 'Book now'
-                                  : `Pay ${formatInr(doctorFee)} Now`}
-                        </button>
-                      ) : user ? (
-                        <span className="text-xs text-[#4F585E]">
-                          Sign in with a patient account to book.
-                        </span>
-                      ) : (
-                        <Link
-                          to="/login"
-                          state={{ from: `/doctors/${doctorId}/book` }}
-                          className="px-6 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20] hover:from-[#262C33] hover:to-[#0F1216] shadow-[0_6px_14px_rgba(23,27,32,0.22),inset_0_1px_0_rgba(255,255,255,0.2)] shrink-0"
-                        >
-                          Sign in to book
-                        </Link>
-                      )}
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={handlePayAndConfirm}
+                        className="px-6 py-3 rounded-xl text-sm font-semibold text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20] hover:from-[#262C33] hover:to-[#0F1216] shadow-[0_6px_14px_rgba(23,27,32,0.22),inset_0_1px_0_rgba(255,255,255,0.2)] disabled:opacity-60 cursor-pointer shrink-0"
+                      >
+                        {authorizingGateway
+                          ? 'Processing Payment...'
+                          : bookingMutation.isPending
+                            ? 'Confirming Booking...'
+                            : isReschedule
+                              ? 'Confirm Reschedule'
+                              : paymentMethod === 'PAY_AT_CLINIC'
+                                ? 'Book now'
+                                : `Pay ${formatInr(doctorFee)} Now`}
+                      </button>
                     </div>
 
                     {/* Sparkle Feature Line & Footnote */}
@@ -710,51 +959,68 @@ export function BookingPage() {
                   </div>
                 )}
             </div>
-          )}
+              );
+            })()}
         </section>
       </div>
 
       {/* Mobile sticky Pay Now bar */}
-      {selectedSlot && (
-        <div className="sm:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#DCE3EB] p-3 flex items-center justify-between gap-3 z-30 shadow-[0_-4px_16px_rgba(23,33,43,0.08)]">
-          <div className="text-xs">
-            <div className="flex items-center gap-1 text-[#4F585E]">
-              <Calendar className="w-3.5 h-3.5 text-[#10847E]" />
-              <span>{formatClinicDate(selectedSlot.localDate)}</span>
+      {selectedSlot &&
+        (() => {
+          const pendingContext: PendingBookingContext = {
+            doctorId: doctor.id,
+            doctorName: doctor.fullName,
+            specialtyName: doctor.specialty.name,
+            consultationRoom: doctor.consultationRoom,
+            feeInr: doctorFee,
+            selectedDate: selectedSlot.localDate,
+            slotId: selectedSlot.id,
+            slotLabel: `${selectedSlot.localStartTime} – ${selectedSlot.localEndTime}`,
+          };
+          const returnPath = buildBookingReturnPath(pendingContext);
+
+          return (
+            <div className="sm:hidden fixed bottom-0 inset-x-0 bg-white border-t border-[#DCE3EB] p-3 flex items-center justify-between gap-3 z-30 shadow-[0_-4px_16px_rgba(23,33,43,0.08)]">
+              <div className="text-xs">
+                <div className="flex items-center gap-1 text-[#4F585E]">
+                  <Calendar className="w-3.5 h-3.5 text-[#10847E]" />
+                  <span>{formatClinicDate(selectedSlot.localDate)}</span>
+                </div>
+                <div className="font-semibold text-[#30363C]">
+                  {selectedSlot.localStartTime} – {selectedSlot.localEndTime} IST ·{' '}
+                  {isReschedule ? 'Covered' : formatInr(doctorFee)}
+                </div>
+              </div>
+              {user?.role === 'PATIENT' ? (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handlePayAndConfirm}
+                  className="px-4 py-2 text-sm font-semibold disabled:opacity-60 rounded-xl cursor-pointer text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20]"
+                >
+                  {authorizingGateway
+                    ? 'Paying...'
+                    : bookingMutation.isPending
+                      ? 'Confirming...'
+                      : isReschedule
+                        ? 'Reschedule'
+                        : paymentMethod === 'PAY_AT_CLINIC'
+                          ? 'Book now'
+                          : `Pay ${formatInr(doctorFee)} Now`}
+                </button>
+              ) : (
+                <Link
+                  to="/login"
+                  state={{ from: returnPath, bookingContext: pendingContext }}
+                  onClick={() => savePendingBooking(pendingContext)}
+                  className="px-4 py-2 text-sm font-semibold btn-3d-primary rounded-xl"
+                >
+                  {user ? 'Switch to patient' : 'Sign in to book'}
+                </Link>
+              )}
             </div>
-            <div className="font-semibold text-[#30363C]">
-              {selectedSlot.localStartTime} – {selectedSlot.localEndTime} IST ·{' '}
-              {isReschedule ? 'Covered' : formatInr(doctorFee)}
-            </div>
-          </div>
-          {user?.role === 'PATIENT' ? (
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={handlePayAndConfirm}
-              className="px-4 py-2 text-sm font-semibold disabled:opacity-60 rounded-xl cursor-pointer text-white bg-gradient-to-b from-[#333B44] via-[#262C33] to-[#171B20]"
-            >
-              {authorizingGateway
-                ? 'Paying...'
-                : bookingMutation.isPending
-                  ? 'Confirming...'
-                  : isReschedule
-                    ? 'Reschedule'
-                    : paymentMethod === 'PAY_AT_CLINIC'
-                      ? 'Book now'
-                      : `Pay ${formatInr(doctorFee)} Now`}
-            </button>
-          ) : (
-            <Link
-              to="/login"
-              state={{ from: `/doctors/${doctorId}/book` }}
-              className="px-4 py-2 text-sm font-semibold btn-3d-primary rounded-xl"
-            >
-              Sign in to pay
-            </Link>
-          )}
-        </div>
-      )}
+          );
+        })()}
     </div>
   );
 }

@@ -16,7 +16,12 @@ interface AuthContextValue {
   user: User | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<User>;
-  register: (input: { email: string; password: string; fullName: string; phone?: string }) => Promise<User>;
+  register: (input: {
+    email: string;
+    password: string;
+    fullName: string;
+    phone: string;
+  }) => Promise<User>;
   acceptInvite: (input: { token: string; password: string; phone?: string; bio?: string }) => Promise<User>;
   logout: () => Promise<void>;
 }
@@ -59,7 +64,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (input: { email: string; password: string; fullName: string; phone?: string }) => {
+    async (input: {
+      email: string;
+      password: string;
+      fullName: string;
+      phone: string;
+    }) => {
       const data = await apiFetch<{ accessToken: string; user: User }>('/auth/register', {
         method: 'POST',
         body: JSON.stringify(input),

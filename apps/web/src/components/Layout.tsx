@@ -2,6 +2,7 @@ import React from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { Calendar, LogOut, Stethoscope, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { HelpAssistantWidget } from './HelpAssistantWidget';
 
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
@@ -157,6 +158,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <Link to="/" className="hover:text-[#17212B]">
               Find a Doctor
             </Link>
+            <Link to="/privacy" className="hover:text-[#17212B]">
+              Privacy Notice
+            </Link>
             <Link to="/doctor" className="hover:text-[#17212B]">
               Doctor Portal
             </Link>
@@ -166,6 +170,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
       </footer>
+
+      <HelpAssistantWidget />
     </div>
   );
 }

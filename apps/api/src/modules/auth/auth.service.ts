@@ -7,6 +7,35 @@ import { logger } from '../../lib/logger.js';
 import { toMysqlUtc, toUtcDate } from '../../lib/time.js';
 import { signAccessToken, type UserRole } from '../../middleware/auth.js';
 
+/**
+ * Normalizes phone inputs into a consistent E.164-compatible string.
+ * 10-digit Indian mobile numbers starting with 6-9 normalize to +91XXXXXXXXXX.
+ */
+export function normalizePhoneNumber(rawPhone: string): string {
+  const trimmed = rawPhone.trim();
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+
+  if (digits.length === 10 && /^[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits}`;
+  }
+  if (digits.length === 11 && digits.startsWith('0') && /^[6-9]\d{9}$/.test(digits.slice(1))) {
+    return `+91${digits.slice(1)}`;
+  }
+  if (hasPlus && digits.length >= 10 && digits.length <= 15) {
+    return `+${digits}`;
+  }
+  if (digits.length === 12 && digits.startsWith('91') && /^[6-9]\d{9}$/.test(digits.slice(2))) {
+    return `+${digits}`;
+  }
+
+  throw new AppError(
+    400,
+    'INVALID_PHONE',
+    'Enter a valid 10-digit mobile number or international format (e.g. +91 98200 12345).',
+  );
+}
+
 export interface PublicUser {
   id: number;
   email: string;
@@ -76,9 +105,10 @@ export async function registerPatient(input: {
   email: string;
   password: string;
   fullName: string;
-  phone?: string;
+  phone: string;
 }): Promise<AuthResult> {
   const email = input.email.trim().toLowerCase();
+  const normalizedPhone = normalizePhoneNumber(input.phone);
   const passwordHash = await hashPassword(input.password);
   const rawRefresh = generateOpaqueToken();
   const refreshHash = hashRefreshToken(rawRefresh);
@@ -97,7 +127,7 @@ export async function registerPatient(input: {
       `INSERT INTO users (email, password_hash, role, full_name, phone, is_active)
        VALUES ($1, $2, 'PATIENT', $3, $4, 1)
        RETURNING id`,
-      [email, passwordHash, input.fullName.trim(), input.phone?.trim() || null],
+      [email, passwordHash, input.fullName.trim(), normalizedPhone],
     );
 
     const userId = Number(userRows[0]!.id);
@@ -114,7 +144,7 @@ export async function registerPatient(input: {
       email,
       role: 'PATIENT',
       fullName: input.fullName.trim(),
-      phone: input.phone?.trim() || null,
+      phone: normalizedPhone,
       doctorId: null,
     };
 

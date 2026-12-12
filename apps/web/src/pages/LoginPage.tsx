@@ -1,13 +1,28 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { BookingContextSummary } from '../components/BookingContextSummary';
+import { PasswordInput } from '../components/PasswordInput';
 import { useAuth } from '../context/AuthContext';
 import { ApiError } from '../lib/api';
+import {
+  buildBookingReturnPath,
+  readPendingBooking,
+  type PendingBookingContext,
+} from '../lib/bookingHandoff';
 
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from;
+  const routeState = location.state as {
+    from?: string;
+    bookingContext?: PendingBookingContext;
+  } | null;
+  const from = routeState?.from;
+  const bookingContext =
+    from === '/admin' || from === '/doctor'
+      ? null
+      : (routeState?.bookingContext ?? readPendingBooking());
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,13 +35,23 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       const user = await login(email, password);
-      if (from) {
+      if (user.role === 'ADMIN') {
+        navigate('/admin', { replace: true });
+        return;
+      }
+      if (user.role === 'DOCTOR') {
+        navigate(from?.startsWith('/doctor') ? from : '/doctor', { replace: true });
+        return;
+      }
+      if (from && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/admin') && !from.startsWith('/doctor')) {
         navigate(from, { replace: true });
         return;
       }
-      if (user.role === 'ADMIN') navigate('/admin', { replace: true });
-      else if (user.role === 'DOCTOR') navigate('/doctor', { replace: true });
-      else navigate('/patient', { replace: true });
+      if (bookingContext) {
+        navigate(buildBookingReturnPath(bookingContext), { replace: true });
+        return;
+      }
+      navigate('/patient', { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to sign in');
     } finally {
@@ -42,8 +67,12 @@ export function LoginPage() {
       <p className="mt-1 text-sm text-[#52606D]">
         {from === '/admin'
           ? 'Sign in with a Clinic Admin account to manage doctors and appointments.'
-          : 'Access your appointments, schedule, or clinic admin dashboard.'}
+          : bookingContext
+            ? 'Sign in to restore your selected appointment slot and complete checkout.'
+            : 'Access your appointments, schedule, or clinic admin dashboard.'}
       </p>
+
+      {bookingContext && <BookingContextSummary booking={bookingContext} />}
 
       {error && (
         <div
@@ -72,17 +101,24 @@ export function LoginPage() {
         </div>
 
         <div>
-          <label htmlFor="login-password" className="block text-sm font-medium text-[#17212B]">
-            Password
-          </label>
-          <input
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="login-password" className="block text-sm font-medium text-[#17212B]">
+              Password
+            </label>
+            <Link
+              to="/forgot-password"
+              state={{ from, bookingContext }}
+              className="text-xs font-medium text-[#10847E] hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
+          <PasswordInput
             id="login-password"
-            type="password"
             required
             autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full px-3 py-2 text-sm bg-white border border-[#CBD5E1] rounded-md"
           />
         </div>
 
@@ -91,13 +127,17 @@ export function LoginPage() {
           disabled={submitting}
           className="w-full py-2 px-4 text-sm font-medium btn-3d-primary disabled:opacity-60 rounded-md cursor-pointer"
         >
-          {submitting ? 'Signing in...' : 'Sign in'}
+          {submitting ? 'Signing in...' : bookingContext ? 'Sign in & continue booking' : 'Sign in'}
         </button>
       </form>
 
       <p className="mt-5 text-sm text-[#52606D] text-center">
         New patient?{' '}
-        <Link to="/register" className="font-medium text-[#0F766E] hover:underline">
+        <Link
+          to="/register"
+          state={{ from, bookingContext }}
+          className="font-medium text-[#0F766E] hover:underline"
+        >
           Create an account
         </Link>
       </p>

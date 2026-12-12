@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CalendarClock, MapPin, Search, Stethoscope } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiFetch } from '../lib/api';
-import { formatClinicDateTime } from '../lib/time';
+import { formatClinicDateTime, getClinicDateFromUtc } from '../lib/time';
 
 interface Specialty {
   id: number;
@@ -135,6 +135,9 @@ export function DoctorDirectoryPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {doctorsQuery.data?.doctors.map((doc) => {
             const hasSlots = Boolean(doc.nextAvailableUtc);
+            const bookPath = doc.nextAvailableUtc
+              ? `/doctors/${doc.id}/book?date=${getClinicDateFromUtc(doc.nextAvailableUtc)}`
+              : `/doctors/${doc.id}/book`;
             return (
               <article
                 key={doc.id}
@@ -195,7 +198,7 @@ export function DoctorDirectoryPage() {
                 <div className="pt-3 border-t border-[#E2E8F0] flex items-center justify-between gap-3">
                   <span className="text-xs text-[#4F585E]">30 min consultation</span>
                   <Link
-                    to={`/doctors/${doc.id}/book`}
+                    to={bookPath}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold rounded-xl btn-3d-primary"
                   >
                     <span>Book Appointment</span>

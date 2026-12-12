@@ -20,12 +20,26 @@ async function loginAs(email: string, password: string): Promise<{ token: string
   return { token: res.body.accessToken as string, cookies };
 }
 
+function makeTestPhone(): string {
+  return `+9198${String(crypto.randomInt(10000000, 99999999))}`;
+}
+
+async function registerPatient(input: {
+  email: string;
+  password: string;
+  fullName: string;
+  phone: string;
+}) {
+  return request(app).post('/api/v1/auth/register').send(input);
+}
+
 describe('MediBook API integration', () => {
   const runId = crypto.randomUUID().slice(0, 8);
   const p1Email = `test.p1.${runId}@medibook.local`;
   const p2Email = `test.p2.${runId}@medibook.local`;
   const doc1Email = `test.d1.${runId}@medibook.local`;
   const createdUserEmails = [p1Email, p2Email, doc1Email];
+  const createdPhones: string[] = [];
 
   let adminToken = '';
   let doctor1Token = '';
@@ -44,19 +58,25 @@ describe('MediBook API integration', () => {
     const d2Auth = await loginAs('dr.iyer@medibook.local', 'DoctorPassword123!');
     doctor2Token = d2Auth.token;
 
-    // Register isolated test patients (no dummy seeded patients needed)
-    const p1Res = await request(app).post('/api/v1/auth/register').send({
+    // Register isolated test patients with mandatory phone
+    const p1Phone = makeTestPhone();
+    const p2Phone = makeTestPhone();
+    createdPhones.push(p1Phone, p2Phone);
+
+    const p1Res = await registerPatient({
       email: p1Email,
       password: 'TestPassword123!',
       fullName: 'Test Patient One',
+      phone: p1Phone,
     });
     expect(p1Res.status).toBe(201);
     patient1Token = p1Res.body.accessToken as string;
 
-    const p2Res = await request(app).post('/api/v1/auth/register').send({
+    const p2Res = await registerPatient({
       email: p2Email,
       password: 'TestPassword123!',
       fullName: 'Test Patient Two',
+      phone: p2Phone,
     });
     expect(p2Res.status).toBe(201);
     patient2Token = p2Res.body.accessToken as string;
@@ -144,6 +164,7 @@ describe('MediBook API integration', () => {
       [...createdUserEmails, `retry.${runId}@medibook.local`],
     ]);
     await pool.query('DELETE FROM doctor_invitations WHERE email = ANY($1::text[])', [createdUserEmails]);
+    await pool.query('DELETE FROM phone_otp_challenges WHERE phone = ANY($1::text[])', [createdPhones]);
     await pool.query('DELETE FROM users WHERE email = ANY($1::text[])', [createdUserEmails]);
     await closePool();
   });
@@ -631,11 +652,14 @@ describe('MediBook API integration', () => {
 
     // 5. Deactivated user loses API access immediately even with unexpired JWT
     const secEmail = `deact.${runId}@medibook.local`;
+    const secPhone = makeTestPhone();
     createdUserEmails.push(secEmail);
-    const regSec = await request(app).post('/api/v1/auth/register').send({
+    createdPhones.push(secPhone);
+    const regSec = await registerPatient({
       email: secEmail,
       password: 'TestPassword123!',
       fullName: 'Deactivated User',
+      phone: secPhone,
     });
     expect(regSec.status).toBe(201);
     const secToken = regSec.body.accessToken as string;
@@ -651,5 +675,51 @@ describe('MediBook API integration', () => {
       .send({ email: secEmail, password: 'TestPassword123!' });
     expect(disabledLoginRes.status).toBe(401);
     expect(disabledLoginRes.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('requires valid mandatory phone number and normalizes Indian numbers on patient registration', async () => {
+    const regEmail = `phone.${runId}@medibook.local`;
+    const rawTenDigitPhone = `98${String(crypto.randomInt(10000000, 99999999))}`;
+    const normalizedPhone = `+91${rawTenDigitPhone}`;
+    createdUserEmails.push(regEmail);
+    createdPhones.push(normalizedPhone);
+
+    const missingPhone = await request(app).post('/api/v1/auth/register').send({
+      email: regEmail,
+      password: 'TestPassword123!',
+      fullName: 'No Phone User',
+    });
+    expect(missingPhone.status).toBe(400);
+
+    const invalidPhone = await request(app).post('/api/v1/auth/register').send({
+      email: regEmail,
+      password: 'TestPassword123!',
+      fullName: 'Bad Phone User',
+      phone: '12345',
+    });
+    expect(invalidPhone.status).toBe(400);
+
+    const regOk = await request(app).post('/api/v1/auth/register').send({
+      email: regEmail,
+      password: 'TestPassword123!',
+      fullName: 'Verified Phone User',
+      phone: rawTenDigitPhone,
+    });
+    expect(regOk.status).toBe(201);
+    expect(regOk.body.user.phone).toBe(normalizedPhone);
+
+    const trunkEmail = `phone0.${runId}@medibook.local`;
+    const trunkTenDigit = `97${String(crypto.randomInt(10000000, 99999999))}`;
+    createdUserEmails.push(trunkEmail);
+    createdPhones.push(`+91${trunkTenDigit}`);
+
+    const regTrunkZero = await request(app).post('/api/v1/auth/register').send({
+      email: trunkEmail,
+      password: 'TestPassword123!',
+      fullName: 'Trunk Zero Phone User',
+      phone: `0${trunkTenDigit}`,
+    });
+    expect(regTrunkZero.status).toBe(201);
+    expect(regTrunkZero.body.user.phone).toBe(`+91${trunkTenDigit}`);
   });
 });

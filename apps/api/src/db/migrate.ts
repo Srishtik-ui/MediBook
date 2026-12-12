@@ -7,7 +7,7 @@ import { logger } from '../lib/logger.js';
 import { buildPgPoolConfig, getPool } from './pool.js';
 import { ensureDefaultSpecialties } from './specialties.js';
 
-export const REQUIRED_SCHEMA_VERSION = '003_payment_fields.sql';
+export const REQUIRED_SCHEMA_VERSION = '004_phone_otp.sql';
 const SCHEMA_ADVISORY_LOCK_ID = 8421001;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

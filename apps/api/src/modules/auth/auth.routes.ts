@@ -51,7 +51,7 @@ const registerSchema = z
     email: z.string().email().max(255),
     password: strongPassword,
     fullName: z.string().trim().min(2).max(150),
-    phone: z.string().trim().max(30).optional(),
+    phone: z.string().trim().min(10, 'Phone number is required').max(30),
   })
   .strict();
 
